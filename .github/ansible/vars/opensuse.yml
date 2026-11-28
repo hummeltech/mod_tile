@@ -1,0 +1,49 @@
+---
+build_packages:
+  - apache2-devel
+  - cairo-devel
+  - glib2-devel
+  - libcurl-devel
+  - libiniparser-devel
+  - libmemcached-devel
+  - librados-devel
+  - rpm-build
+test_packages:
+  - apache2
+  - apache2-event
+  - apache2-prefork
+  - curl
+  - jq
+  - lcov
+  - memcached
+  - procps
+  - proj
+  - system-user-nobody
+cmake_packages:
+  - ccache
+  - cmake
+autotools_packages:
+  - automake
+gnu_compiler_packages:
+  - gcc15
+  - gcc15-c++
+llvm_compiler_packages:
+  - clang
+mapnik_source_packages:
+  - cmake
+  - freetype-devel
+  - gdal-devel
+  - git
+  - harfbuzz-devel
+  - libboost_regex1_86_0-devel
+  - libicu-devel
+  - libjpeg8-devel
+  - libpng16-devel
+  - libtiff-devel
+  - libwebp-devel
+  - postgresql-devel
+  - proj-devel
+  - sqlite3-devel
+  - zlib-ng-compat-devel
+mapnik_always_from_source: true
+mapnik_default_version: 4.0.4

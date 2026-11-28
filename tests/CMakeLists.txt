@@ -108,6 +108,11 @@ if(MEMCACHED_EXECUTABLE AND LIBMEMCACHED_FOUND)
   list(APPEND STORAGE_BACKENDS memcached)
 endif()
 
+if(DEFINED ENV{CTEST_RADOS_TESTS} AND LIBRADOS_FOUND)
+  # Add RADOS storage backend
+  list(APPEND STORAGE_BACKENDS rados)
+endif()
+
 list(LENGTH STORAGE_BACKENDS STORAGE_BACKENDS_LENGTH)
 math(EXPR STORAGE_BACKENDS_LENGTH "${STORAGE_BACKENDS_LENGTH} - 1")
 
@@ -299,6 +304,9 @@ foreach(STORAGE_BACKEND_INDEX RANGE ${STORAGE_BACKENDS_LENGTH})
   elseif(STORAGE_BACKEND STREQUAL memcached)
     # MemcacheD backend host:port connection string
     set(TILE_DIR "memcached://${MEMCACHED_HOST}:${MEMCACHED_PORT}")
+  elseif(STORAGE_BACKEND STREQUAL rados)
+    # RADOS backend host:port connection string
+    set(TILE_DIR "rados://tiles/etc/ceph/ceph.conf")
   endif()
 
   # Generate renderd.conf file

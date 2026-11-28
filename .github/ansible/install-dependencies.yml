@@ -1,0 +1,103 @@
+---
+- name: Install mod_tile build and test dependencies
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    build_system: CMake
+    compiler: GNU
+    mapnik_latest: false
+    platform: debian
+    need_mapnik_source: "{{ (mapnik_latest | bool) or (mapnik_always_from_source | default(false) | bool) }}"
+    all_packages: >-
+      {{
+        (build_packages | default([]))
+        + (test_packages | default([]))
+        + (cmake_packages | default([]) if build_system == 'CMake' else autotools_packages | default([]))
+        + (llvm_compiler_packages | default([]) if compiler == 'LLVM' else gnu_compiler_packages | default([]))
+        + (mapnik_source_packages | default([]) if need_mapnik_source else mapnik_distro_packages | default([]))
+      }}
+
+  pre_tasks:
+    - name: Load platform package definitions
+      ansible.builtin.include_vars:
+        file: vars/{{ platform }}.yml
+
+  tasks:
+    # --- CentOS Stream / Fedora (DNF) ---
+    - name: Enable CRB repository (CentOS Stream)
+      when: enable_crb | default(false) | bool
+      block:
+        - name: Install dnf config-manager plugin
+          ansible.builtin.dnf:
+            name: dnf-command(config-manager)
+            state: present
+            skip_broken: true
+
+        - name: Enable CRB repository
+          ansible.builtin.command: dnf config-manager --set-enabled crb
+          changed_when: true
+
+    - name: Install pre-requisite packages (DNF)
+      ansible.builtin.dnf:
+        name: "{{ pre_packages | unique }}"
+        state: present
+      when:
+        - platform in ['centos-stream', 'fedora']
+        - pre_packages | default([]) | length > 0
+
+    - name: Install packages (DNF)
+      ansible.builtin.dnf:
+        name: "{{ all_packages | unique }}"
+        state: present
+        skip_broken: "{{ platform == 'centos-stream' }}"
+      when: platform in ['centos-stream', 'fedora']
+
+    # --- Debian / Ubuntu (APT) ---
+    - name: Install packages (APT)
+      ansible.builtin.apt:
+        name: "{{ all_packages | unique }}"
+        state: present
+        update_cache: true
+      when: platform == 'debian'
+
+    # --- openSUSE (Zypper) ---
+    - name: Install packages (Zypper)
+      community.general.zypper:
+        disable_recommends: false
+        name: "{{ all_packages | unique }}"
+        state: present
+        update_cache: true
+      when: platform == 'opensuse'
+
+    - name: Link gcc-15/g++-15 alternatives (openSUSE)
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 40
+        - update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-15 40
+      changed_when: true
+      when:
+        - platform == 'opensuse'
+        - compiler == 'GNU'
+
+    # --- FreeBSD (pkg) ---
+    - name: Install packages (pkg)
+      community.general.pkgng:
+        name: "{{ all_packages | unique }}"
+        state: present
+      when: platform == 'freebsd'
+
+    # --- OpenBSD (pkg_add) ---
+    - name: Install packages (pkg_add)
+      community.general.openbsd_pkg:
+        name: "{{ all_packages | unique }}"
+        state: present
+      when: platform == 'openbsd'
+
+    # --- macOS (Homebrew) ---
+    - name: Install packages (Homebrew)
+      community.general.homebrew:
+        name: "{{ all_packages | unique }}"
+        state: present
+      ignore_errors: true
+      when: platform == 'macos'

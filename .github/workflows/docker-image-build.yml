@@ -3,10 +3,17 @@ name: Docker Image Build
 
 on:
   pull_request:
+    paths:
+      - docker/**
+      - .github/workflows/docker-image-build.yml
   push:
     paths:
-      - "docker/**"
-      - ".github/workflows/docker-image-build.yml"
+      - docker/**
+      - .github/workflows/docker-image-build.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dockerfile-lint:
@@ -29,6 +36,7 @@ jobs:
     needs: dockerfile-lint
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         service-name:
           - archlinux
@@ -55,7 +63,6 @@ jobs:
             experimental: true
           - service-name: ubuntu-devel-autotools
             experimental: true
-      fail-fast: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -66,26 +73,25 @@ jobs:
 
       - name: Test
         run: |
-          until $(curl --fail --output tile.jpg.file.0 --silent http://localhost:8081/tiles/renderd-example-jpg/9/297/191.jpg); do
-            echo 'Sleeping 5s';
-            sleep 5;
+          for spec in \
+            "jpg:renderd-example-jpg/9/297/191.jpg" \
+            "png256:renderd-example-png256/9/297/191.png" \
+            "png32:renderd-example-png32/9/297/191.png" \
+            "webp:renderd-example-webp/9/297/191.webp"
+          do
+            fmt="${spec%%:*}"
+            path="${spec#*:}"
+            outfile="tile.${fmt}.file.0"
+            until curl --fail --output "${outfile}" --silent "http://localhost:8081/tiles/${path}"; do
+              echo "Waiting for ${outfile} (sleeping 5s)..."
+              sleep 5
+            done
+            if ! (sha256sum --check --ignore-missing tests/tiles.sha256sum || true) | grep "${outfile}" | grep -q OK; then
+              echo "Checksum verification failed for ${outfile} (actual: $(sha256sum "${outfile}"))"
+              exit 1
+            fi
           done
-          sha256sum --check --ignore-missing tests/tiles.sha256sum | grep tile.jpg.file.0 | grep -q OK
-          until $(curl --fail --output tile.png256.file.0 --silent http://localhost:8081/tiles/renderd-example-png256/9/297/191.png); do
-            echo 'Sleeping 5s';
-            sleep 5;
-          done
-          sha256sum --check --ignore-missing tests/tiles.sha256sum | grep tile.png256.file.0 | grep -q OK
-          until $(curl --fail --output tile.png32.file.0 --silent http://localhost:8081/tiles/renderd-example-png32/9/297/191.png); do
-            echo 'Sleeping 5s';
-            sleep 5;
-          done
-          sha256sum --check --ignore-missing tests/tiles.sha256sum | grep tile.png32.file.0 | grep -q OK
-          until $(curl --fail --output tile.webp.file.0 --silent http://localhost:8081/tiles/renderd-example-webp/9/297/191.webp); do
-            echo 'Sleeping 5s';
-            sleep 5;
-          done
-          sha256sum --check --ignore-missing tests/tiles.sha256sum | grep tile.webp.file.0 | grep -q OK
+        shell: bash --noprofile --norc -euxo pipefail {0}
         timeout-minutes: 1
 
       - name: Show logs
@@ -96,4 +102,4 @@ jobs:
       - name: Stop
         run: docker compose down --volumes
         working-directory: docker
-        if: success() || failure()
+        if: always()

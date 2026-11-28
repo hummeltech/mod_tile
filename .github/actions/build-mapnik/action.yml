@@ -1,5 +1,12 @@
 ---
 inputs:
+  in-container:
+    default: "false"
+    description: Whether running as root inside a container
+    required: false
+  target-id:
+    description: Sanitized target identifier used for caching Mapnik builds
+    required: true
   version:
     default: latest
     description: Version of Mapnik to build & install
@@ -8,14 +15,14 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Cache "Checkout `Mapnik`" & "Build `Mapnik`"
+    - name: Cache `Mapnik` checkout & build
       id: cache-mapnik
       uses: actions/cache@v6
       with:
         path: |
           mapnik-build
           mapnik-src
-        key: ${{ matrix.image || matrix.os || (matrix.freebsd_release && format('FreeBSD {0}', matrix.freebsd_release)) || github.job }}-${{ matrix.compiler }}-mapnik-${{ inputs.version }}
+        key: ${{ inputs.target-id }}-mapnik-${{ inputs.version }}
 
     - name: Checkout `Mapnik`
       uses: actions/checkout@v7
@@ -30,25 +37,12 @@ runs:
       run: |
         sed --in-place 's/LANGUAGES CXX$/LANGUAGES CXX C/g' mapnik-src/CMakeLists.txt
         export CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_PARALLEL_LEVEL:-$(nproc)}
-        cmake -B mapnik-build -S mapnik-src \
-          -DBUILD_BENCHMARK:BOOL=OFF \
-          -DBUILD_DEMO_CPP:BOOL=OFF \
-          -DBUILD_DEMO_VIEWER:BOOL=OFF \
-          -DBUILD_TESTING:BOOL=OFF \
-          -DBUILD_UTILITY_GEOMETRY_TO_WKB:BOOL=OFF \
-          -DBUILD_UTILITY_MAPNIK_INDEX:BOOL=OFF \
-          -DBUILD_UTILITY_MAPNIK_RENDER:BOOL=OFF \
-          -DBUILD_UTILITY_OGRINDEX:BOOL=OFF \
-          -DBUILD_UTILITY_PGSQL2SQLITE:BOOL=OFF \
-          -DBUILD_UTILITY_SHAPEINDEX:BOOL=OFF \
-          -DBUILD_UTILITY_SVG2PNG:BOOL=OFF \
-          -DCMAKE_BUILD_TYPE:STRING=Release \
-          -DCMAKE_INSTALL_PREFIX:PATH=/usr \
-          -DUSE_LIBXML2:BOOL=OFF
+        export CXXFLAGS="-fpermissive"
+        cmake -B mapnik-build -S mapnik-src -DBUILD_BENCHMARK:BOOL=OFF -DBUILD_DEMO_CPP:BOOL=OFF -DBUILD_DEMO_VIEWER:BOOL=OFF -DBUILD_TESTING:BOOL=OFF -DBUILD_UTILITY_GEOMETRY_TO_WKB:BOOL=OFF -DBUILD_UTILITY_MAPNIK_INDEX:BOOL=OFF -DBUILD_UTILITY_MAPNIK_RENDER:BOOL=OFF -DBUILD_UTILITY_OGRINDEX:BOOL=OFF -DBUILD_UTILITY_PGSQL2SQLITE:BOOL=OFF -DBUILD_UTILITY_SHAPEINDEX:BOOL=OFF -DBUILD_UTILITY_SVG2PNG:BOOL=OFF -DCMAKE_BUILD_TYPE:STRING=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr -DUSE_LIBXML2:BOOL=OFF
         cmake --build mapnik-build
       shell: bash --noprofile --norc -euxo pipefail {0}
       if: steps.cache-mapnik.outputs.cache-hit != 'true'
 
     - name: Install `Mapnik`
-      run: ${{ !matrix.image && 'sudo' || '' }} cmake --install mapnik-build
+      run: ${{ inputs.in-container != 'true' && 'sudo' || '' }} cmake --install mapnik-build
       shell: bash --noprofile --norc -euxo pipefail {0}

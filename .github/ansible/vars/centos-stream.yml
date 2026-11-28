@@ -1,0 +1,50 @@
+---
+enable_crb: true
+pre_packages:
+  - epel-release
+build_packages:
+  - cairo-devel
+  - glib2-devel
+  - httpd-devel
+  - iniparser-devel
+  - libcurl-devel
+  - libmemcached-devel
+  - librados2-devel
+  - rpm-build
+test_packages:
+  - curl
+  - httpd
+  - jq
+  - lcov
+  - memcached
+  - procps
+cmake_packages:
+  - ccache
+  - cmake
+autotools_packages:
+  - autoconf
+  - automake
+  - redhat-rpm-config
+gnu_compiler_packages:
+  - gcc
+  - gcc-c++
+llvm_compiler_packages:
+  - clang
+mapnik_source_packages:
+  - boost-devel
+  - cmake
+  - freetype-devel
+  - gdal3.4-devel
+  - git
+  - harfbuzz-devel
+  - libicu-devel
+  - libjpeg-devel
+  - libpng-devel
+  - libtiff-devel
+  - libwebp-devel
+  - postgresql-devel
+  - proj-devel
+  - sqlite-devel
+  - zlib-devel
+mapnik_always_from_source: true
+mapnik_default_version: 4.0.4

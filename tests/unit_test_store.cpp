@@ -90,7 +90,7 @@ TEST_CASE("store.c", "[store]")
 		SECTION("handles rados:// prefix options")
 		{
 			err_log_lines.clear();
-			std::string rados_opts = "rados://config_file=/etc/ceph/ceph.conf;pool=tiles";
+			std::string rados_opts = "rados://tiles/etc/notceph/ceph.conf";
 			struct storage_backend *store = init_storage_backend(rados_opts.c_str());
 
 #ifndef HAVE_LIBRADOS

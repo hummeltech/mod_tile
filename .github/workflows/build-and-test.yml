@@ -3,67 +3,86 @@ name: Build & Test
 
 on:
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - docker/**
+      - docs/**
   push:
     branches:
       - develop
       - master
+    paths-ignore:
+      - "**.md"
+      - docker/**
+      - docs/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   Linux:
     continue-on-error: ${{ matrix.experimental || false }}
     name: >-
-      ${{ matrix.image }}
+      ${{ matrix.image }}${{ matrix.mapnik_latest && ' (Latest Mapnik)' || '' }}
       (${{ matrix.build_system }})
       (${{ matrix.compiler }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         build_system:
           - CMake
         compiler:
           - GNU
         image:
-          - "debian:12"
-          - "debian:13"
-          - "fedora:44"
-          - "fedora:45"
-          - "opensuse/leap:16"
-          - "quay.io/centos/centos:stream9"
-          - "quay.io/centos/centos:stream10"
-          - "ubuntu:24.04"
-        on_default_branch:
-          - ${{ contains(github.ref, 'master') || contains(github.ref, 'develop') || contains(github.ref, 'CI') }}
+          - debian:12
+          - debian:13
+          - fedora:44
+          - fedora:45
+          - opensuse/leap:16
+          - quay.io/centos/centos:stream9
+          - quay.io/centos/centos:stream10
+          - ubuntu:24.04
         include:
-          - image: "debian:unstable"
+          - image: debian:unstable
             build_system: CMake
             compiler: GNU
             experimental: true
-          - image: "fedora:rawhide"
+          - image: debian:unstable
             build_system: CMake
             compiler: GNU
             experimental: true
-          - image: "ubuntu:devel"
+            mapnik_latest: true
+          - image: fedora:rawhide
             build_system: CMake
             compiler: GNU
             experimental: true
-          - image: "ubuntu:26.04"
+          - image: ubuntu:devel
+            build_system: CMake
+            compiler: GNU
+            experimental: true
+          - image: ubuntu:devel
+            build_system: CMake
+            compiler: GNU
+            experimental: true
+            mapnik_latest: true
+          - image: ubuntu:26.04
             build_system: Autotools
             compiler: GNU
-          - image: "ubuntu:26.04"
+          - image: ubuntu:26.04
             build_system: Autotools
             compiler: LLVM
-          - image: "ubuntu:26.04"
+          - image: ubuntu:26.04
             build_system: CMake
             compiler: GNU
-          - image: "ubuntu:26.04"
+          - image: ubuntu:26.04
             build_system: CMake
             compiler: LLVM
-        exclude:
-          - on_default_branch: false
-      fail-fast: false
     container:
       env:
         CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
+        CCACHE_DIR: ${{ github.workspace }}/.ccache
         CFLAGS: --coverage
         CXX: ${{ matrix.compiler == 'LLVM' && 'clang++' || 'g++' }}
         CXXFLAGS: --coverage
@@ -76,93 +95,30 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install dependencies
-        uses: ./.github/actions/dependencies/install
-
-      - name: Build `mod_tile`
-        uses: ./.github/actions/build
-
-      - name: Test `mod_tile`
-        uses: ./.github/actions/test
-
-      - name: Process & Report `mod_tile` coverage results
-        uses: ./.github/actions/coverage
+      - name: Setup dependencies
+        id: deps
+        uses: ./.github/actions/setup-dependencies
         with:
-          codecov-token: ${{ secrets.CODECOV_TOKEN }}
-          genhtml-extra-options: ${{ matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '' }}
-          lcov-extra-options: ${{ matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '' }}
-        if: |
-          matrix.compiler != 'LLVM' &&
-          !startsWith(matrix.image, 'opensuse/') &&
-          !matrix.experimental
+          build-system: ${{ matrix.build_system }}
+          compiler: ${{ matrix.compiler }}
+          in-container: true
+          mapnik-latest: ${{ matrix.mapnik_latest || false }}
+          target: ${{ matrix.image }}
 
-      - name: Package `mod_tile`
-        uses: ./.github/actions/cmake/package
-        if: matrix.build_system == 'CMake'
-
-      - name: Install `mod_tile`
-        uses: ./.github/actions/install
-
-  Linux-Latest-Mapnik:
-    continue-on-error: true
-    name: >-
-      ${{ matrix.image }}
-      (Latest Mapnik)
-      (${{ matrix.build_system }})
-      (${{ matrix.compiler }})
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        image:
-          - "debian:unstable"
-          - "ubuntu:devel"
-        build_system:
-          - CMake
-        compiler:
-          - GNU
-        mapnik_latest:
-          - true
-      fail-fast: false
-    container:
-      env:
-        CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
-        CFLAGS: --coverage
-        CXX: ${{ matrix.compiler == 'LLVM' && 'clang++' || 'g++' }}
-        CXXFLAGS: --coverage
-      image: ${{ matrix.image }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Install dependencies
-        uses: ./.github/actions/dependencies/install
-
-      - name: Build `mod_tile`
-        uses: ./.github/actions/build
-
-      - name: Test `mod_tile`
-        uses: ./.github/actions/test
-
-      - name: Process & Report `mod_tile` coverage results
-        uses: ./.github/actions/coverage
+      - name: Build, Test, Package & Install `mod_tile`
+        uses: ./.github/actions/build-and-test
         with:
+          build-system: ${{ matrix.build_system }}
           codecov-token: ${{ secrets.CODECOV_TOKEN }}
-          genhtml-extra-options: --keep-going --ignore-errors inconsistent
-          lcov-extra-options: --keep-going --ignore-errors inconsistent
-
-      - name: Package `mod_tile`
-        uses: ./.github/actions/cmake/package
-        if: matrix.build_system == 'CMake'
-
-      - name: Install `mod_tile`
-        uses: ./.github/actions/install
+          genhtml-extra-options: ${{ matrix.mapnik_latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
+          in-container: true
+          lcov-extra-options: ${{ matrix.mapnik_latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
+          name-suffix: ${{ matrix.mapnik_latest && ' (Latest Mapnik)' || '' }}
+          run-coverage: ${{ matrix.compiler != 'LLVM' && !startsWith(matrix.image, 'opensuse/') && (!matrix.experimental || matrix.mapnik_latest) }}
+          target-id: ${{ steps.deps.outputs.target-id }}
 
   Linux-Nix:
-    name: >-
-      ${{ matrix.os }}
-      (Nix)
-      (CMake)
-      (GNU)
+    name: ${{ matrix.os }} (Nix) (CMake) (GNU)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -204,17 +160,87 @@ jobs:
           })
           EOF
 
+  Linux-RADOS:
+    name: >-
+      ${{ matrix.image }}
+      (RADOS)
+      (CMake)
+      (GNU)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:13
+          - ubuntu:24.04
+    container:
+      env:
+        CCACHE_DIR: ${{ github.workspace }}/.ccache
+        CFLAGS: --coverage
+        CTEST_RADOS_TESTS: true
+        CXXFLAGS: --coverage
+      image: ${{ matrix.image }}
+      volumes:
+        - /etc/ceph:/etc/ceph
+    services:
+      ceph:
+        env:
+          DISABLE_MON_DISK_WARNINGS: true
+          ENABLE_CEPHFS: false
+          ENABLE_DASHBOARD: false
+          ENABLE_RGW: false
+          OSD_COUNT: 1
+        image: quay.io/benjamin_holmes/ceph-aio:v21
+        volumes:
+          - /etc/ceph:/etc/ceph
+          - /var/lib/ceph:/var/lib/ceph
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Add Ceph repository
+        run: |
+          apt-get update
+          apt-get install -y wget ca-certificates
+          wget -q -O- 'https://download.ceph.com/keys/release.asc' | tee /etc/apt/trusted.gpg.d/ceph.asc >/dev/null
+          echo "deb https://download.ceph.com/debian-umbrella/ $(. /etc/os-release && echo $VERSION_CODENAME) main" | tee /etc/apt/sources.list.d/ceph.list
+          apt-get update
+
+      - name: Setup dependencies
+        id: deps
+        uses: ./.github/actions/setup-dependencies
+        with:
+          in-container: true
+          target: ${{ matrix.image }}
+
+      - name: Configure Ceph RADOS test pool
+        run: |
+          apt-get install -y ceph-common
+          sed -i '/^run dir =/d' /etc/ceph/ceph.conf
+          sed -i '/^\[global\]/a keyring = /etc/ceph/ceph.client.admin.keyring' /etc/ceph/ceph.conf
+          chmod 644 /etc/ceph/ceph.client.admin.keyring
+
+          ceph osd pool create tiles 8
+
+      - name: Build, Test, Package & Install `mod_tile`
+        uses: ./.github/actions/build-and-test
+        with:
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
+          in-container: true
+          name-suffix: rados
+          run-coverage: true
+          target-id: ${{ steps.deps.outputs.target-id }}
+
   macOS:
+    if: github.event_name == 'push' || contains(github.head_ref, 'CI')
     env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
       CFLAGS: --coverage
       CXXFLAGS: --coverage
       INSTALL_PREFIX: /usr/local
       INSTALL_RUNSTATEDIR: /var/run
       LDFLAGS: -undefined dynamic_lookup
-    name: >-
-      ${{ matrix.os }}
-      (${{ matrix.build_system }})
-      (${{ matrix.compiler }})
+    name: ${{ matrix.os }} (CMake) (LLVM)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -222,182 +248,100 @@ jobs:
         os:
           - macos-15
           - macos-15-intel
-        build_system:
-          - CMake
-        compiler:
-          - LLVM
-        on_default_branch:
-          - ${{ contains(github.ref, 'master') || contains(github.ref, 'develop') || contains(github.ref, 'CI') }}
-        include:
-          - os: macos-26
-            build_system: CMake
-            compiler: LLVM
-          - os: macos-26-intel
-            build_system: CMake
-            compiler: LLVM
-        exclude:
-          - on_default_branch: false
+          - macos-26
+          - macos-26-intel
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install dependencies
-        uses: ./.github/actions/dependencies/install
+      - name: Setup dependencies
+        id: deps
+        uses: ./.github/actions/setup-dependencies
+        with:
+          compiler: LLVM
+          platform: macos
+          target: ${{ matrix.os }}
 
       - name: Set CPATH, ICU_ROOT & LIBRARY_PATH
         run: |
-          echo "CPATH=$(brew --prefix)/include" >> ${GITHUB_ENV}
-          echo "ICU_ROOT=$(brew --prefix icu4c)" >> ${GITHUB_ENV}
-          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> ${GITHUB_ENV}
+          echo "CPATH=$(brew --prefix)/include" >> "${GITHUB_ENV}"
+          echo "ICU_ROOT=$(brew --prefix icu4c)" >> "${GITHUB_ENV}"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "${GITHUB_ENV}"
 
-      - name: Build `mod_tile`
-        uses: ./.github/actions/build
-
-      - name: Test `mod_tile`
-        uses: ./.github/actions/test
-
-      - name: Process & Report `mod_tile` coverage results
-        uses: ./.github/actions/coverage
+      - name: Build, Test, Package & Install `mod_tile`
+        uses: ./.github/actions/build-and-test
         with:
           codecov-token: ${{ secrets.CODECOV_TOKEN }}
           genhtml-extra-options: --keep-going --ignore-errors category,count,format,inconsistent,range
           lcov-extra-options: --keep-going --ignore-errors count,format,inconsistent,range
+          run-coverage: true
+          target-id: ${{ steps.deps.outputs.target-id }}
 
-      - name: Package `mod_tile`
-        uses: ./.github/actions/cmake/package
-        if: matrix.build_system == 'CMake'
-
-      - name: Install `mod_tile`
-        uses: ./.github/actions/install
-
-  FreeBSD:
+  BSD:
+    if: github.event_name == 'push' || contains(github.head_ref, 'CI')
     env:
-      CFLAGS: --coverage
-      CXXFLAGS: --coverage
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CFLAGS: ${{ matrix.coverage && '--coverage' || '' }}
+      CXXFLAGS: ${{ matrix.coverage && '--coverage' || '' }}
       INSTALL_PREFIX: /usr/local
-    name: >-
-      FreeBSD
-      ${{ matrix.freebsd_release }}
-      (${{ matrix.build_system }})
-      (${{ matrix.compiler }})
+    name: ${{ matrix.display_os }} ${{ matrix.release }} (CMake) (LLVM)
     runs-on: ubuntu-latest
     strategy:
-      matrix:
-        freebsd_release:
-          - 14.5
-        build_system:
-          - CMake
-        compiler:
-          - LLVM
-        on_default_branch:
-          - ${{ contains(github.ref, 'master') || contains(github.ref, 'develop') || contains(github.ref, 'CI') }}
-        include:
-          - freebsd_release: 15.1
-            build_system: CMake
-            compiler: LLVM
-        exclude:
-          - on_default_branch: false
       fail-fast: false
+      matrix:
+        include:
+          - os: freebsd
+            display_os: FreeBSD
+            release: "14.5"
+            coverage: true
+            provision_commands: pkg install --yes bash rsync sudo;
+          - os: freebsd
+            display_os: FreeBSD
+            release: "15.1"
+            coverage: true
+            provision_commands: pkg install --yes bash rsync sudo;
+          - os: openbsd
+            display_os: OpenBSD
+            release: "7.9"
+            coverage: false
+            provision_commands: pkg_add -Iv bash rsync-- sudo--;
+          - os: openbsd
+            display_os: OpenBSD
+            release: "8.0"
+            coverage: false
+            provision_commands: pkg_add -Iv bash rsync-- sudo--;
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set `BUILD_PARALLEL_LEVEL` & `TEST_PARALLEL_LEVEL`
+      - name: Set host CPU count & parallel levels
         run: |
-          echo "BUILD_PARALLEL_LEVEL=$(nproc)" >> ${GITHUB_ENV}
-          echo "TEST_PARALLEL_LEVEL=$(nproc)" >> ${GITHUB_ENV}
+          CPUS="$(nproc)"
+          echo "BUILD_PARALLEL_LEVEL=${CPUS}" >> "${GITHUB_ENV}"
+          echo "CPUS=${CPUS}" >> "${GITHUB_ENV}"
+          echo "TEST_PARALLEL_LEVEL=${CPUS}" >> "${GITHUB_ENV}"
 
       - name: Provision VM
         uses: hummeltech/anyvm-action@v1
         with:
-          cpu: ${{ env.BUILD_PARALLEL_LEVEL }}
+          cpu: ${{ env.CPUS }}
           mem: 4096
-          os: freebsd
-          provision-commands: pkg install --yes bash rsync sudo;
-          release: ${{ matrix.freebsd_release }}
+          os: ${{ matrix.os }}
+          provision-commands: ${{ matrix.provision_commands }}
+          release: ${{ matrix.release }}
 
-      ## In case Mapnik is not in the `quarterly` repository
-      # - name: Use "latest" repository
-      #   run: |
-      #     sudo mkdir -p /usr/local/etc/pkg/repos
-      #     sed 's#/quarterly#/latest#g' /etc/pkg/FreeBSD.conf | sudo tee /usr/local/etc/pkg/repos/FreeBSD.conf
-      #     sudo pkg upgrade --yes
+      - name: Setup dependencies
+        id: deps
+        uses: ./.github/actions/setup-dependencies
+        with:
+          compiler: LLVM
+          platform: ${{ matrix.os }}
+          target: ${{ matrix.display_os }}_${{ matrix.release }}
 
-      - name: Install dependencies
-        uses: ./.github/actions/dependencies/install
-
-      - name: Build `mod_tile`
-        uses: ./.github/actions/build
-
-      - name: Test `mod_tile`
-        uses: ./.github/actions/test
-
-      - name: Process & Report `mod_tile` coverage results
-        uses: ./.github/actions/coverage
+      - name: Build, Test, Package & Install `mod_tile`
+        uses: ./.github/actions/build-and-test
         with:
           codecov-token: ${{ secrets.CODECOV_TOKEN }}
-
-      - name: Package `mod_tile`
-        uses: ./.github/actions/cmake/package
-
-      - name: Install `mod_tile`
-        uses: ./.github/actions/install
-
-  OpenBSD:
-    env:
-      INSTALL_PREFIX: /usr/local
-    name: >-
-      OpenBSD
-      ${{ matrix.openbsd_release }}
-      (${{ matrix.build_system }})
-      (${{ matrix.compiler }})
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        openbsd_release:
-          - 7.9
-        build_system:
-          - CMake
-        compiler:
-          - LLVM
-        on_default_branch:
-          - ${{ contains(github.ref, 'master') || contains(github.ref, 'develop') || contains(github.ref, 'CI') }}
-        include:
-          - openbsd_release: "8.0"
-            build_system: CMake
-            compiler: LLVM
-        exclude:
-          - on_default_branch: false
-      fail-fast: false
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set `BUILD_PARALLEL_LEVEL` & `TEST_PARALLEL_LEVEL`
-        run: |
-          echo "BUILD_PARALLEL_LEVEL=$(nproc)" >> ${GITHUB_ENV}
-          echo "TEST_PARALLEL_LEVEL=$(nproc)" >> ${GITHUB_ENV}
-
-      - name: Provision VM
-        uses: hummeltech/anyvm-action@v1
-        with:
-          cpu: ${{ env.BUILD_PARALLEL_LEVEL }}
-          mem: 4096
-          os: openbsd
-          provision-commands: pkg_add -Iv bash rsync-- sudo--;
-          release: ${{ matrix.openbsd_release }}
-
-      - name: Install dependencies
-        uses: ./.github/actions/dependencies/install
-
-      - name: Build `mod_tile`
-        uses: ./.github/actions/build
-
-      - name: Test `mod_tile`
-        uses: ./.github/actions/test
-
-      - name: Package `mod_tile`
-        uses: ./.github/actions/cmake/package
-
-      - name: Install `mod_tile`
-        uses: ./.github/actions/install
+          report-coverage: false
+          run-coverage: ${{ matrix.coverage }}
+          target-id: ${{ steps.deps.outputs.target-id }}

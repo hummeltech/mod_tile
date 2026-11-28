@@ -1,0 +1,23 @@
+---
+build_packages:
+  - pcre2--
+  - apache-httpd
+  - coreutils
+  - glib2
+  - iniparser
+  - libmemcached
+  - mapnik
+test_packages:
+  - curl
+  - jq
+  - memcached--
+cmake_packages:
+  - ccache
+  - cmake
+autotools_packages:
+  - autoconf
+  - automake
+gnu_compiler_packages:
+  - gcc
+llvm_compiler_packages: []
+mapnik_always_from_source: false

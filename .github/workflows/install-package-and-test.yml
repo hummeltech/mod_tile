@@ -3,11 +3,19 @@ name: Install Package & Test
 
 on:
   pull_request:
+    paths:
+      - etc/**
+      - utils/**
+      - .github/workflows/install-package-and-test.yml
   push:
     paths:
-      - "etc/**"
-      - "utils/**"
-      - ".github/workflows/install-package-and-test.yml"
+      - etc/**
+      - utils/**
+      - .github/workflows/install-package-and-test.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   install-package-and-test:
@@ -15,41 +23,39 @@ jobs:
     name: ${{ matrix.image }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         image:
-          - "debian:12"
-          - "debian:13"
-          - "ubuntu:24.04"
-          - "ubuntu:26.04"
+          - debian:12
+          - debian:13
+          - ubuntu:24.04
+          - ubuntu:26.04
         include:
-          - image: "debian:unstable"
+          - image: debian:unstable
             experimental: true
-          - image: "ubuntu:devel"
+          - image: ubuntu:devel
             experimental: true
-      fail-fast: false
     container:
       image: ${{ matrix.image }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install mod_tile & renderd
-        uses: ./.github/actions/dependencies/install/apt-get
-        with:
-          packages: >-
-            apache2
-            curl
-            libapache2-mod-tile
-            renderd
+      - name: Install `mod_tile` & `renderd`
+        run: |
+          apt-get --yes update
+          DEBIAN_FRONTEND=noninteractive apt-get --yes install apache2 curl libapache2-mod-tile renderd
+        shell: bash --noprofile --norc -euxo pipefail {0}
 
       - name: Prepare
         run: |
-          mkdir -p /usr/share/renderd
+          mkdir -p /usr/share/renderd /run/renderd
           cp -av utils/example-map /usr/share/renderd/
           cp -av etc/apache2/renderd-example-map.conf /etc/apache2/sites-available/renderd-example-map.conf
           MAPNIK_INPUT=$(find /usr -type d -name input | grep mapnik)
           sed -i "s#/usr/lib/mapnik/3.1/input#${MAPNIK_INPUT}#g" /etc/renderd.conf
-          printf '
+          cat << 'EOF' >> /etc/renderd.conf
+
           [example-map]
           URI=/tiles/renderd-example
           XML=/usr/share/renderd/example-map/mapnik.xml
@@ -73,8 +79,7 @@ jobs:
           TYPE=webp image/webp webp
           URI=/tiles/renderd-example-webp
           XML=/usr/share/renderd/example-map/mapnik.xml
-          ' | tee -a /etc/renderd.conf
-          mkdir -p /run/renderd
+          EOF
           renderd
           a2enmod tile
           a2ensite renderd-example-map
@@ -83,9 +88,9 @@ jobs:
 
       - name: Test
         run: |
-          until $(curl --fail --output tile.png --silent http://localhost:8081/tiles/renderd-example/9/297/191.png); do
-            echo 'Sleeping 5s';
-            sleep 5;
+          until curl --fail --output tile.png --silent http://localhost:8081/tiles/renderd-example/9/297/191.png; do
+            echo 'Sleeping 5s'
+            sleep 5
           done
           echo 'dbf26531286e844a3a9735cdd193598dca78d22f77cafe5824bcaf17f88cbb08  tile.png' | sha256sum --check
         shell: bash --noprofile --norc -euxo pipefail {0}

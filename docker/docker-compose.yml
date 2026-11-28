@@ -141,7 +141,7 @@ services:
       <<: *build_defaults_debian
       args:
         debian_version: unstable
-        libmapnik_version: "4.3"
+        libmapnik_version: "4.4"
         runner_additional_packages: >-
           libcurl4t64
           libglib2.0-0t64
@@ -151,7 +151,7 @@ services:
       <<: *build_defaults_debian
       args:
         debian_version: unstable
-        libmapnik_version: "4.3"
+        libmapnik_version: "4.4"
         runner_additional_packages: >-
           libcurl4t64
           libglib2.0-0t64

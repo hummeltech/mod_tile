@@ -1,0 +1,121 @@
+---
+inputs:
+  build-system:
+    default: CMake
+    description: Build system (CMake or Autotools)
+    required: false
+  compiler:
+    default: GNU
+    description: Compiler toolchain (GNU or LLVM)
+    required: false
+  in-container:
+    default: "false"
+    description: Whether running as root inside a container
+    required: false
+  mapnik-latest:
+    default: "false"
+    description: Whether to build latest Mapnik from source
+    required: false
+  platform:
+    default: ""
+    description: Optional platform override (auto-detected from target if omitted)
+    required: false
+  target:
+    description: Target image, OS, or label (used to derive target-id and platform)
+    required: true
+
+outputs:
+  platform:
+    description: Resolved Ansible platform name
+    value: ${{ steps.resolve.outputs.platform }}
+  target-id:
+    description: Sanitized target identifier for caching and artifacts
+    value: ${{ steps.resolve.outputs.target_id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve platform & target ID
+      id: resolve
+      run: |
+        PLATFORM="${{ inputs.platform }}"
+        if [ -z "${PLATFORM}" ]; then
+          case "${{ inputs.target }}" in
+            debian:*|ubuntu:*) PLATFORM="debian" ;;
+            fedora:*) PLATFORM="fedora" ;;
+            opensuse/*) PLATFORM="opensuse" ;;
+            quay.io/centos/centos:stream*) PLATFORM="centos-stream" ;;
+            macos-*) PLATFORM="macos" ;;
+            FreeBSD*|freebsd*) PLATFORM="freebsd" ;;
+            OpenBSD*|openbsd*) PLATFORM="openbsd" ;;
+            *) PLATFORM="debian" ;;
+          esac
+        fi
+        SAFE_ID="$(echo "${{ inputs.target }}-${{ inputs.build-system }}-${{ inputs.compiler }}" | sed 's/[^0-9a-zA-Z-]/_/g')"
+        echo "platform=${PLATFORM}" >> "${GITHUB_OUTPUT}"
+        echo "target_id=${SAFE_ID}" >> "${GITHUB_OUTPUT}"
+      shell: bash --noprofile --norc -euxo pipefail {0}
+
+    - name: Bootstrap `ansible-core` & `community.general`
+      run: |
+        SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
+        case "${{ steps.resolve.outputs.platform }}" in
+          debian)
+            ${SUDO} apt-get --yes update
+            ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ansible-core
+            ;;
+          centos-stream|fedora)
+            ${SUDO} dnf --assumeyes install ansible-core
+            ;;
+          opensuse)
+            ${SUDO} zypper --non-interactive install --replacefiles ansible-core libcurl-devel
+            ;;
+          freebsd)
+            ${SUDO} pkg install --yes -g 'py*-ansible-core'
+            ;;
+          openbsd)
+            ${SUDO} pkg_add -Iv ansible-core
+            ;;
+          macos)
+            brew install ansible || true
+            ;;
+        esac
+        ansible-galaxy collection install community.general
+      shell: bash --noprofile --norc -euxo pipefail {0}
+
+    - name: Run Ansible dependency playbook
+      run: |
+        BECOME_FLAG=""
+        if [ "${{ inputs.in-container }}" != "true" ] && [ "${{ steps.resolve.outputs.platform }}" != "macos" ]; then
+          BECOME_FLAG="--become"
+        fi
+        ansible-playbook ${BECOME_FLAG} .github/ansible/install-dependencies.yml -e "platform=${{ steps.resolve.outputs.platform }}" -e "build_system=${{ inputs.build-system }}" -e "compiler=${{ inputs.compiler }}" -e "mapnik_latest=${{ inputs.mapnik-latest }}"
+      shell: bash --noprofile --norc -euxo pipefail {0}
+
+    - name: Link openSUSE Apache MPM modules
+      run: |
+        if [ -d /usr/lib64/apache2-prefork ]; then
+          ln -sf /usr/lib64/apache2-prefork/* /usr/lib64/apache2/
+        elif [ -d /usr/lib64/apache2-event ]; then
+          ln -sf /usr/lib64/apache2-event/* /usr/lib64/apache2/
+        fi
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: startsWith(matrix.image, 'opensuse')
+
+    - name: Build & Install `Mapnik` (CentOS Stream / openSUSE default)
+      uses: ./.github/actions/build-mapnik
+      with:
+        in-container: ${{ inputs.in-container }}
+        target-id: ${{ steps.resolve.outputs.target_id }}
+        version: 4.0.4
+      if: >-
+        inputs.mapnik-latest != 'true' &&
+        (steps.resolve.outputs.platform == 'centos-stream' || steps.resolve.outputs.platform == 'opensuse')
+
+    - name: Build & Install latest `Mapnik`
+      uses: ./.github/actions/build-mapnik
+      with:
+        in-container: ${{ inputs.in-container }}
+        target-id: ${{ steps.resolve.outputs.target_id }}
+        version: latest
+      if: inputs.mapnik-latest == 'true'

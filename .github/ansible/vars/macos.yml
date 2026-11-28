@@ -1,0 +1,27 @@
+---
+build_packages:
+  - apr
+  - cairo
+  - curl
+  - glib
+  - httpd
+  - icu4c
+  - iniparser
+  - libmemcached
+  - mapnik
+  - pkg-config
+test_packages:
+  - coreutils
+  - jq
+  - lcov
+  - memcached
+cmake_packages:
+  - ccache
+  - cmake
+autotools_packages:
+  - autoconf
+  - automake
+gnu_compiler_packages:
+  - gcc
+llvm_compiler_packages: []
+mapnik_always_from_source: false

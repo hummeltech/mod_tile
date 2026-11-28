@@ -3,28 +3,35 @@ name: Sanitizers & Warnings
 
 on:
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - docker/**
+      - docs/**
   push:
     branches:
       - develop
       - master
+    paths-ignore:
+      - "**.md"
+      - docker/**
+      - docs/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   Warnings:
-    name: >-
-      ${{ matrix.image }}
-      (-Werror)
-      (${{ matrix.compiler }})
+    name: ${{ matrix.image }} (-Werror) (${{ matrix.compiler }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        build_system:
-          - CMake
         compiler:
           - GNU
           - LLVM
         image:
-          - "ubuntu:24.04"
-      fail-fast: false
+          - ubuntu:24.04
     container:
       env:
         CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
@@ -33,33 +40,33 @@ jobs:
       image: ${{ matrix.image }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
-      - name: Install dependencies
-        uses: ./.github/actions/dependencies/install
+      - name: Setup dependencies
+        id: deps
+        uses: ./.github/actions/setup-dependencies
+        with:
+          compiler: ${{ matrix.compiler }}
+          in-container: true
+          platform: debian
+          target: warnings-${{ matrix.image }}
 
-      - name: Build `mod_tile`
-        uses: ./.github/actions/cmake/build
-
-      - name: Test `mod_tile`
-        uses: ./.github/actions/cmake/test
+      - name: Build & Test `mod_tile`
+        uses: ./.github/actions/build-and-test
+        with:
+          in-container: true
+          run-install: false
+          run-package: false
+          target-id: ${{ steps.deps.outputs.target-id }}
 
   Sanitizers:
-    name: >-
-      ${{ matrix.name }}
-      (${{ matrix.compiler }})
+    name: ${{ matrix.name }} (GNU)
     # Run on the host rather than in a container so that `vm.mmap_rnd_bits` can be
     # lowered, which ThreadSanitizer requires on recent kernels. Requires Ubuntu 24.04 currently
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        build_system:
-          - CMake
-        compiler:
-          - GNU
-        sanitizers:
-          - address,undefined
-          - thread
         include:
           - sanitizers: address,undefined
             name: ASan + UBSan
@@ -69,7 +76,6 @@ jobs:
             name: TSan
             # TSan cannot be preloaded into the system httpd, so only the unit test executables are run
             test_options: --tests-regex '_test$|^unit_tests$' --output-on-failure
-      fail-fast: false
     env:
       ASAN_OPTIONS: detect_leaks=0
       BUILD_TYPE: Debug
@@ -80,27 +86,31 @@ jobs:
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Lower `vm.mmap_rnd_bits` for ThreadSanitizer
         run: sudo sysctl vm.mmap_rnd_bits=28
         if: matrix.sanitizers == 'thread'
 
-      - name: Install dependencies
-        uses: ./.github/actions/dependencies/install
+      - name: Setup dependencies
+        id: deps
+        uses: ./.github/actions/setup-dependencies
+        with:
+          platform: debian
+          target: sanitizer-${{ matrix.sanitizers }}
 
       # Unlike in containers, installing the packages on the host starts their system services,
       # whose default ports (e.g. memcached on 11211) collide with the test services
       - name: Stop system `apache2` & `memcached` services
         run: sudo systemctl stop apache2 memcached || true
 
-      - name: Build `mod_tile`
-        uses: ./.github/actions/cmake/build
-
-      - name: Test `mod_tile`
-        uses: ./.github/actions/cmake/test
+      - name: Build & Test `mod_tile`
+        uses: ./.github/actions/build-and-test
         with:
-          options: ${{ matrix.test_options }}
+          run-install: false
+          run-package: false
+          target-id: ${{ steps.deps.outputs.target-id }}
+          test-options: ${{ matrix.test_options }}
 
       # Services started by the integration tests (httpd, renderd) report sanitizer errors to
       # their own log files and may still exit "successfully", so check those logs too

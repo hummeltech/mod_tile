@@ -3,7 +3,7 @@
 ARG additional_packages
 ARG centos_stream_version=10
 ARG extra_repository=crb
-ARG mapnik_version=4.3.2
+ARG mapnik_version=4.4.0
 
 # Base
 FROM quay.io/centos/centos:stream${centos_stream_version} AS base

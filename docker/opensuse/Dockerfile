@@ -3,7 +3,7 @@
 ARG additional_packages
 ARG boost_version
 ARG gcc_version
-ARG mapnik_version=4.3.2
+ARG mapnik_version=4.4.0
 ARG opensuse_release=tumbleweed
 ARG opensuse_version=latest
 

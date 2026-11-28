@@ -1,0 +1,34 @@
+---
+build_packages:
+  - cairo-devel
+  - glib2-devel
+  - httpd-devel
+  - iniparser-devel
+  - libcurl-devel
+  - libmemcached-devel
+  - librados-devel
+  - mapnik-devel
+  - mapnik-static
+  - rpm-build
+  - sqlite-devel
+test_packages:
+  - curl
+  - git
+  - httpd
+  - jq
+  - lcov
+  - memcached
+  - procps
+cmake_packages:
+  - ccache
+  - cmake
+autotools_packages:
+  - autoconf
+  - automake
+  - redhat-rpm-config
+gnu_compiler_packages:
+  - gcc
+  - gcc-c++
+llvm_compiler_packages:
+  - clang
+mapnik_always_from_source: false

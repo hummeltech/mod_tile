@@ -1,9 +1,13 @@
 ---
-name: Lint
+name: Lint & Static Analysis
 
 on:
   pull_request:
   push:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   clang-format:
@@ -14,30 +18,22 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-      - name: Provision environment
-        uses: ./.github/actions/dependencies/install/apt-get
-        with:
-          packages: clang-format
+
+      - name: Install `clang-format`
+        run: |
+          sudo apt-get --yes update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get --yes install clang-format
+
       - name: Run `clang-format` in `--dry-run` mode
         run: |
-          clang-format \
-            --dry-run \
-            --Werror \
-            --style=file \
-            ${ANALYSIS_TARGETS}
-      - name: Run `clang-format` in `-i` mode if `--dry-run` mode had any changes
+          clang-format --dry-run --Werror --style=file ${ANALYSIS_TARGETS}
+
+      - name: Generate `ClangFormat.patch` on failure
         run: |
-          clang-format \
-            --Werror \
-            --style=file \
-            -i \
-            ${ANALYSIS_TARGETS}
-        if: failure()
-      - name: Generate `ClangFormat.patch` file
-        run: |
-          ${ASTYLE_CMD}
+          clang-format --style=file -i ${ANALYSIS_TARGETS}
           git diff --patch > ClangFormat.patch
         if: failure()
+
       - name: Upload `ClangFormat.patch` file
         uses: actions/upload-artifact@v7
         with:
@@ -51,14 +47,19 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Cache pip
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pip
+          key: pip-cmakelint-1.4.3
+
       - name: Provision environment
-        run: pip install --user cmakelint
+        run: pip install --user cmakelint==1.4.3
+
       - name: Run linter
         run: |
-          cmakelint --linelength=125 \
-            CMakeLists.txt \
-            */CMakeLists.txt \
-            */*.cmake
+          cmakelint --linelength=125 CMakeLists.txt */CMakeLists.txt */*.cmake
 
   mandoc:
     name: Lint with `mandoc -T lint -W warning`
@@ -66,13 +67,14 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-      - name: Provision environment
-        uses: ./.github/actions/dependencies/install/apt-get
-        with:
-          packages: mandoc
-      - name: Run linter
+
+      - name: Install `mandoc`
         run: |
-          mandoc -T lint -W warning docs/man/*.*
+          sudo apt-get --yes update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get --yes install mandoc
+
+      - name: Run linter
+        run: mandoc -T lint -W warning docs/man/*.*
 
   prettier:
     name: Lint with `Prettier`
@@ -80,8 +82,37 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Cache npm
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-prettier-3.5.0
+
       - name: Provision environment
-        run: npm install prettier
+        run: npm install --no-save prettier@3.5.0
+
       - name: Run linter
-        run: |
-          npx prettier --check .
+        run: npx prettier --check .
+
+  flawfinder:
+    name: Static Analysis with `Flawfinder`
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Run `flawfinder` scan
+        uses: david-a-wheeler/flawfinder@2.0.20
+        with:
+          arguments: --sarif includes src
+          output: flawfinder_results.sarif
+
+      - name: Upload analysis results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ github.workspace }}/flawfinder_results.sarif

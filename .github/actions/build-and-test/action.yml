@@ -1,0 +1,188 @@
+---
+inputs:
+  build-system:
+    default: CMake
+    description: Build system (CMake or Autotools)
+    required: false
+  codecov-token:
+    default: ""
+    description: Codecov upload token
+    required: false
+  genhtml-extra-options:
+    default: ""
+    description: Extra flags passed to genhtml
+    required: false
+  in-container:
+    default: "false"
+    description: Whether running as root inside a container
+    required: false
+  lcov-extra-options:
+    default: ""
+    description: Extra flags passed to lcov
+    required: false
+  name-suffix:
+    default: ""
+    description: Optional suffix appended to uploaded artifact names
+    required: false
+  report-coverage:
+    default: "true"
+    description: Whether to report coverage results to codecov (run-coverage must also be true)
+    required: false
+  run-coverage:
+    default: "false"
+    description: Whether to collect coverage results
+    required: false
+  run-install:
+    default: "true"
+    description: Whether to run the install step
+    required: false
+  run-package:
+    default: "true"
+    description: Whether to build and upload CPack packages (CMake only)
+    required: false
+  target-id:
+    description: Sanitized target identifier for caching and artifacts
+    required: true
+  test-options:
+    default: --exclude-regex 'clear_dirs_.+|remove_tile_.+' --output-on-failure --repeat until-pass:3
+    description: Options passed to ctest (CMake only)
+    required: false
+
+runs:
+  using: composite
+  steps:
+    # --- Build (CMake) ---
+    - name: Restore `ccache`
+      uses: actions/cache@v6
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ccache-${{ inputs.target-id }}-${{ github.sha }}
+        restore-keys: |
+          ccache-${{ inputs.target-id }}-
+      if: inputs.build-system == 'CMake'
+
+    - name: Configure & Build `mod_tile` (CMake)
+      run: |
+        LAUNCHER_OPT=""
+        if command -v ccache >/dev/null 2>&1; then
+          LAUNCHER_OPT="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          mkdir -p ${{ github.workspace }}/.ccache
+        fi
+        cmake -B build -S . -LA -DCMAKE_BUILD_TYPE:STRING=${BUILD_TYPE:-Release} -DCMAKE_INSTALL_LOCALSTATEDIR:PATH=${INSTALL_LOCALSTATEDIR:-/var} -DCMAKE_INSTALL_PREFIX:PATH=${INSTALL_PREFIX:-/usr} -DCMAKE_INSTALL_RUNSTATEDIR:PATH=${INSTALL_RUNSTATEDIR:-/run} -DCMAKE_INSTALL_SYSCONFDIR:PATH=${INSTALL_SYSCONFDIR:-/etc} -DENABLE_TESTS:BOOL=ON ${LAUNCHER_OPT} ${EXTRA_CMAKE_OPTIONS:-}
+        export CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_PARALLEL_LEVEL:-$(nproc)}
+        cmake --build build
+        if command -v ccache >/dev/null 2>&1; then
+          ccache --show-stats
+        fi
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.build-system == 'CMake'
+
+    # --- Build (Autotools) ---
+    - name: Configure & Build `mod_tile` (Autotools)
+      run: |
+        ./autogen.sh
+        ./configure
+        echo "#define MAPNIK_PLUGINS_DIR \"$(find /usr -mindepth 1 -type d -name input | grep mapnik)\"" >> includes/config.h
+        make -j"${BUILD_PARALLEL_LEVEL:-$(nproc)}"
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.build-system == 'Autotools'
+
+    # --- Test ---
+    - name: Test `mod_tile` (CMake)
+      run: |
+        export CTEST_PARALLEL_LEVEL=${TEST_PARALLEL_LEVEL:-$(nproc)}
+        ctest ${{ inputs.test-options }}
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      working-directory: build
+      if: inputs.build-system == 'CMake'
+
+    - name: Upload `mod_tile` test artifacts on failure
+      uses: actions/upload-artifact@v7
+      with:
+        name: Test Artifacts - ${{ inputs.target-id }}
+        path: build/tests
+      if: failure() && inputs.build-system == 'CMake'
+
+    - name: Test `mod_tile` (Autotools)
+      run: make test
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.build-system == 'Autotools'
+
+    # --- Coverage ---
+    - name: Process coverage results
+      run: |
+        if [ "${{ inputs.build-system }}" = "CMake" ]; then
+          (cd build && ctest -T coverage) || true
+          COV_DIR="build"
+        else
+          COV_DIR="."
+        fi
+        lcov ${{ inputs.lcov-extra-options }} --base-directory . --capture --directory "${COV_DIR}" --output-file coverage.info --rc geninfo_unexecuted_blocks=1
+        lcov ${{ inputs.lcov-extra-options }} --ignore-errors unused --output-file coverage.info --remove coverage.info "${GITHUB_WORKSPACE}/includes/*" "${GITHUB_WORKSPACE}/tests/*" "/opt/*" "/usr/*"
+        lcov ${{ inputs.lcov-extra-options }} --summary coverage.info | sed 's/^  /* /g' >> "${GITHUB_STEP_SUMMARY}"
+        genhtml ${{ inputs.genhtml-extra-options }} --output-directory coverage coverage.info
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.run-coverage == 'true'
+
+    - name: Report coverage to `codecov.io`
+      uses: codecov/codecov-action@v7
+      env:
+        CODECOV_TOKEN: ${{ inputs.codecov-token }}
+      with:
+        disable_search: true
+        files: coverage.info
+      if: inputs.run-coverage == 'true' && inputs.report-coverage == 'true'
+
+    - name: Upload coverage artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: Coverage Artifacts - ${{ inputs.target-id }}${{ inputs.name-suffix }}
+        path: |
+          coverage
+          coverage.info
+      if: inputs.run-coverage == 'true'
+
+    # --- Package (CMake) ---
+    - name: Package `mod_tile`
+      run: |
+        PKG_NAME="mod_tile-${GITHUB_SHA}-${{ inputs.target-id }}"
+        echo "CPACK_PACKAGE_FILE_NAME=${PKG_NAME}" >> "${GITHUB_ENV}"
+        if command -v dpkg >/dev/null 2>&1; then
+          CPACK_OPTIONS="-G DEB"
+        elif command -v rpm >/dev/null 2>&1; then
+          CPACK_OPTIONS="-G RPM"
+        elif [ -f /etc/os-release ] && grep -q '^ID=freebsd' /etc/os-release; then
+          CPACK_OPTIONS="-D CPACK_SET_DESTDIR=1 -G FREEBSD"
+        elif [[ "${OSTYPE:-}" == darwin* ]]; then
+          CPACK_OPTIONS="-D CPACK_SET_DESTDIR=1 -G DragNDrop"
+        else
+          CPACK_OPTIONS="-D CPACK_SET_DESTDIR=1 -G TGZ"
+        fi
+        ${{ inputs.in-container != 'true' && 'sudo' || '' }} cpack ${CPACK_OPTIONS} -D CPACK_PACKAGE_FILE_NAME="${PKG_NAME}" || true
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      working-directory: build
+      if: inputs.run-package == 'true' && inputs.build-system == 'CMake'
+
+    - name: Upload package artifact
+      uses: actions/upload-artifact@v7
+      with:
+        if-no-files-found: ignore
+        name: Package Artifacts - ${{ env.CPACK_PACKAGE_FILE_NAME }}${{ inputs.name-suffix }}
+        path: |
+          build/${{ env.CPACK_PACKAGE_FILE_NAME }}.*
+        retention-days: 14
+      if: inputs.run-package == 'true' && inputs.build-system == 'CMake'
+
+    # --- Install ---
+    - name: Install `mod_tile` (CMake)
+      run: ${{ inputs.in-container != 'true' && 'sudo' || '' }} cmake --install build
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.run-install == 'true' && inputs.build-system == 'CMake'
+
+    - name: Install `mod_tile` (Autotools)
+      run: |
+        SUDO="${{ inputs.in-container != 'true' && 'sudo -E' || '' }}"
+        ${SUDO} make install
+        ${SUDO} make install-mod_tile
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.run-install == 'true' && inputs.build-system == 'Autotools'
