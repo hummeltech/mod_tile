@@ -91,10 +91,14 @@ runs:
       run: |
         SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
         ${SUDO} apt-get --yes update
-        ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ca-certificates wget
-        wget -q -O- 'https://download.ceph.com/keys/release.asc' | ${SUDO} tee /etc/apt/trusted.gpg.d/ceph.asc >/dev/null
-        echo "deb https://download.ceph.com/debian-umbrella/ $(. /etc/os-release && echo "${VERSION_CODENAME}") main" | ${SUDO} tee /etc/apt/sources.list.d/ceph.list
-        ${SUDO} apt-get --yes update
+        ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ca-certificates curl wget
+        CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+        if [ -n "${CODENAME}" ] && curl --fail --silent --head "https://download.ceph.com/debian-umbrella/dists/${CODENAME}/Release" >/dev/null 2>&1; then
+          wget -q -O- 'https://download.ceph.com/keys/release.asc' | ${SUDO} tee /etc/apt/trusted.gpg.d/ceph.asc >/dev/null
+          echo "deb https://download.ceph.com/debian-umbrella/ ${CODENAME} main" | ${SUDO} tee /etc/apt/sources.list.d/ceph.list
+          ${SUDO} apt-get --yes update
+          echo "CTEST_RADOS_TESTS=ON" >> "${GITHUB_ENV}"
+        fi
       shell: bash --noprofile --norc -euxo pipefail {0}
       if: inputs.rados == 'true' && steps.resolve.outputs.platform == 'debian'
 
@@ -115,10 +119,23 @@ runs:
     - name: Configure Ceph RADOS test pool
       run: |
         SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
-        ${SUDO} sed -i '/^run dir =/d' /etc/ceph/ceph.conf
-        ${SUDO} sed -i '/^\[global\]/a keyring = /etc/ceph/ceph.client.admin.keyring' /etc/ceph/ceph.conf
-        ${SUDO} chmod 644 /etc/ceph/ceph.client.admin.keyring
-        ceph osd pool create tiles 8
+        if [ -f /etc/ceph/ceph.conf ]; then
+          ${SUDO} sed -i '/^run dir =/d' /etc/ceph/ceph.conf
+          if [ -f /etc/ceph/ceph.client.admin.keyring ]; then
+            ${SUDO} sed -i '/^\[global\]/a keyring = /etc/ceph/ceph.client.admin.keyring' /etc/ceph/ceph.conf
+            ${SUDO} chmod 644 /etc/ceph/ceph.client.admin.keyring
+          fi
+        fi
+        if command -v ceph >/dev/null 2>&1 && [ -f /etc/ceph/ceph.client.admin.keyring ]; then
+          for i in $(seq 1 30); do
+            if ceph osd pool create tiles 8; then
+              break
+            fi
+            sleep 2
+          done
+        else
+          echo "::warning::Ceph CLI or admin keyring not ready; skipping RADOS pool creation."
+        fi
       shell: bash --noprofile --norc -euxo pipefail {0}
       if: inputs.rados == 'true' && steps.resolve.outputs.platform == 'debian'
 
@@ -130,7 +147,7 @@ runs:
           ln -sf /usr/lib64/apache2-event/* /usr/lib64/apache2/
         fi
       shell: bash --noprofile --norc -euxo pipefail {0}
-      if: startsWith(matrix.image, 'opensuse')
+      if: steps.resolve.outputs.platform == 'opensuse'
 
     - name: Build & Install `Mapnik` (CentOS Stream / openSUSE default)
       uses: ./.github/actions/build-mapnik

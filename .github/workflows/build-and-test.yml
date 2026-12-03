@@ -84,7 +84,6 @@ jobs:
         CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
         CCACHE_DIR: ${{ github.workspace }}/.ccache
         CFLAGS: --coverage
-        CTEST_RADOS_TESTS: ${{ (matrix.image == 'debian:12' || matrix.image == 'debian:13' || matrix.image == 'ubuntu:24.04') && 'true' || '' }}
         CXX: ${{ matrix.compiler == 'LLVM' && 'clang++' || 'g++' }}
         CXXFLAGS: --coverage
       image: ${{ matrix.image }}
@@ -117,7 +116,7 @@ jobs:
           compiler: ${{ matrix.compiler }}
           in-container: true
           mapnik-latest: ${{ matrix.mapnik-latest || false }}
-          rados: ${{ matrix.image == 'debian:12' || matrix.image == 'debian:13' || matrix.image == 'ubuntu:24.04' }}
+          rados: ${{ startsWith(matrix.image, 'debian:') || startsWith(matrix.image, 'ubuntu:') }}
           target: ${{ matrix.image }}
 
       - name: Build, Test, Package & Install `mod_tile`
@@ -125,11 +124,11 @@ jobs:
         with:
           build-system: ${{ matrix.build-system }}
           codecov-token: ${{ secrets.CODECOV_TOKEN }}
-          genhtml-extra-options: ${{ matrix.mapnik_latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
+          genhtml-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
           in-container: true
-          lcov-extra-options: ${{ matrix.mapnik_latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
-          name-suffix: ${{ matrix.mapnik_latest && ' (Latest Mapnik)' || '' }}
-          run-coverage: ${{ matrix.compiler != 'LLVM' && !startsWith(matrix.image, 'opensuse/') && (!matrix.experimental || matrix.mapnik_latest) }}
+          lcov-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
+          name-suffix: ${{ matrix.mapnik-latest && ' (Latest Mapnik)' || '' }}
+          run-coverage: ${{ matrix.compiler != 'LLVM' && !startsWith(matrix.image, 'opensuse/') && (!matrix.experimental || matrix.mapnik-latest) }}
           target-id: ${{ steps.deps.outputs.target-id }}
 
   Linux-Nix:
@@ -163,7 +162,7 @@ jobs:
               let
                 versionLine = builtins.head (
                   builtins.filter (
-                    line: builtins.match "[ ]*VERSION[ ]*[0-9]+\\.[0-9]+(\\.[0-9]+)?[ ]*" line != null
+                    line: builtins.match "[ ]*VERSION[ ]*[0-9]+\.[0-9]+(\.[0-9]+)?[ ]*" line != null
                   ) (lib.splitString "\n" (builtins.readFile ./CMakeLists.txt))
                 );
               in
