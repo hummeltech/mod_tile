@@ -45,3 +45,5 @@ mapnik_source_packages:
   - libwebp-dev
   - postgresql-server-dev-all
 mapnik_always_from_source: false
+rados_packages:
+  - ceph-common

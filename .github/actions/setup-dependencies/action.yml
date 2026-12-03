@@ -20,6 +20,10 @@ inputs:
     default: ""
     description: Optional platform override (auto-detected from target if omitted)
     required: false
+  rados:
+    default: "false"
+    description: Whether to add the Ceph repository and configure a RADOS test pool
+    required: false
   target:
     description: Target image, OS, or label (used to derive target-id and platform)
     required: true
@@ -83,14 +87,40 @@ runs:
         ansible-galaxy collection install community.general
       shell: bash --noprofile --norc -euxo pipefail {0}
 
+    - name: Add Ceph repository
+      run: |
+        SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
+        ${SUDO} apt-get --yes update
+        ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ca-certificates wget
+        wget -q -O- 'https://download.ceph.com/keys/release.asc' | ${SUDO} tee /etc/apt/trusted.gpg.d/ceph.asc >/dev/null
+        echo "deb https://download.ceph.com/debian-umbrella/ $(. /etc/os-release && echo "${VERSION_CODENAME}") main" | ${SUDO} tee /etc/apt/sources.list.d/ceph.list
+        ${SUDO} apt-get --yes update
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.rados == 'true' && steps.resolve.outputs.platform == 'debian'
+
     - name: Run Ansible dependency playbook
       run: |
         BECOME_FLAG=""
         if [ "${{ inputs.in-container }}" != "true" ] && [ "${{ steps.resolve.outputs.platform }}" != "macos" ]; then
           BECOME_FLAG="--become"
         fi
-        ansible-playbook ${BECOME_FLAG} .github/ansible/install-dependencies.yml -e "platform=${{ steps.resolve.outputs.platform }}" -e "build_system=${{ inputs.build-system }}" -e "compiler=${{ inputs.compiler }}" -e "mapnik_latest=${{ inputs.mapnik-latest }}"
+        ansible-playbook ${BECOME_FLAG} .github/ansible/install-dependencies.yml \
+          -e "platform=${{ steps.resolve.outputs.platform }}" \
+          -e "build_system=${{ inputs.build-system }}" \
+          -e "compiler=${{ inputs.compiler }}" \
+          -e "mapnik_latest=${{ inputs.mapnik-latest }}" \
+          -e "rados=${{ inputs.rados }}"
       shell: bash --noprofile --norc -euxo pipefail {0}
+
+    - name: Configure Ceph RADOS test pool
+      run: |
+        SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
+        ${SUDO} sed -i '/^run dir =/d' /etc/ceph/ceph.conf
+        ${SUDO} sed -i '/^\[global\]/a keyring = /etc/ceph/ceph.client.admin.keyring' /etc/ceph/ceph.conf
+        ${SUDO} chmod 644 /etc/ceph/ceph.client.admin.keyring
+        ceph osd pool create tiles 8
+      shell: bash --noprofile --norc -euxo pipefail {0}
+      if: inputs.rados == 'true' && steps.resolve.outputs.platform == 'debian'
 
     - name: Link openSUSE Apache MPM modules
       run: |

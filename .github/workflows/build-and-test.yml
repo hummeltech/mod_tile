@@ -24,14 +24,14 @@ jobs:
   Linux:
     continue-on-error: ${{ matrix.experimental || false }}
     name: >-
-      ${{ matrix.image }}${{ matrix.mapnik_latest && ' (Latest Mapnik)' || '' }}
-      (${{ matrix.build_system }})
+      ${{ matrix.image }}${{ matrix.mapnik-latest && ' (Latest Mapnik)' || '' }}
+      (${{ matrix.build-system }})
       (${{ matrix.compiler }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        build_system:
+        build-system:
           - CMake
         compiler:
           - GNU
@@ -46,47 +46,61 @@ jobs:
           - ubuntu:24.04
         include:
           - image: debian:unstable
-            build_system: CMake
+            build-system: CMake
             compiler: GNU
             experimental: true
           - image: debian:unstable
-            build_system: CMake
+            build-system: CMake
             compiler: GNU
             experimental: true
-            mapnik_latest: true
+            mapnik-latest: true
           - image: fedora:rawhide
-            build_system: CMake
+            build-system: CMake
             compiler: GNU
             experimental: true
           - image: ubuntu:devel
-            build_system: CMake
+            build-system: CMake
             compiler: GNU
             experimental: true
           - image: ubuntu:devel
-            build_system: CMake
+            build-system: CMake
             compiler: GNU
             experimental: true
-            mapnik_latest: true
+            mapnik-latest: true
           - image: ubuntu:26.04
-            build_system: Autotools
+            build-system: Autotools
             compiler: GNU
           - image: ubuntu:26.04
-            build_system: Autotools
+            build-system: Autotools
             compiler: LLVM
           - image: ubuntu:26.04
-            build_system: CMake
+            build-system: CMake
             compiler: GNU
           - image: ubuntu:26.04
-            build_system: CMake
+            build-system: CMake
             compiler: LLVM
     container:
       env:
         CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
         CCACHE_DIR: ${{ github.workspace }}/.ccache
         CFLAGS: --coverage
+        CTEST_RADOS_TESTS: ${{ (matrix.image == 'debian:12' || matrix.image == 'debian:13' || matrix.image == 'ubuntu:24.04') && 'true' || '' }}
         CXX: ${{ matrix.compiler == 'LLVM' && 'clang++' || 'g++' }}
         CXXFLAGS: --coverage
       image: ${{ matrix.image }}
+      volumes:
+        - ceph_config:/etc/ceph
+    services:
+      ceph:
+        env:
+          DISABLE_MON_DISK_WARNINGS: true
+          ENABLE_CEPHFS: false
+          ENABLE_DASHBOARD: false
+          ENABLE_RGW: false
+          OSD_COUNT: 1
+        image: quay.io/benjamin_holmes/ceph-aio:v21
+        volumes:
+          - ceph_config:/etc/ceph
     steps:
       - name: Install `git` (openSUSE)
         run: zypper --non-interactive install git
@@ -99,16 +113,17 @@ jobs:
         id: deps
         uses: ./.github/actions/setup-dependencies
         with:
-          build-system: ${{ matrix.build_system }}
+          build-system: ${{ matrix.build-system }}
           compiler: ${{ matrix.compiler }}
           in-container: true
-          mapnik-latest: ${{ matrix.mapnik_latest || false }}
+          mapnik-latest: ${{ matrix.mapnik-latest || false }}
+          rados: ${{ matrix.image == 'debian:12' || matrix.image == 'debian:13' || matrix.image == 'ubuntu:24.04' }}
           target: ${{ matrix.image }}
 
       - name: Build, Test, Package & Install `mod_tile`
         uses: ./.github/actions/build-and-test
         with:
-          build-system: ${{ matrix.build_system }}
+          build-system: ${{ matrix.build-system }}
           codecov-token: ${{ secrets.CODECOV_TOKEN }}
           genhtml-extra-options: ${{ matrix.mapnik_latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
           in-container: true
@@ -159,77 +174,6 @@ jobs:
             };
           })
           EOF
-
-  Linux-RADOS:
-    name: >-
-      ${{ matrix.image }}
-      (RADOS)
-      (CMake)
-      (GNU)
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - debian:13
-          - ubuntu:24.04
-    container:
-      env:
-        CCACHE_DIR: ${{ github.workspace }}/.ccache
-        CFLAGS: --coverage
-        CTEST_RADOS_TESTS: true
-        CXXFLAGS: --coverage
-      image: ${{ matrix.image }}
-      volumes:
-        - /etc/ceph:/etc/ceph
-    services:
-      ceph:
-        env:
-          DISABLE_MON_DISK_WARNINGS: true
-          ENABLE_CEPHFS: false
-          ENABLE_DASHBOARD: false
-          ENABLE_RGW: false
-          OSD_COUNT: 1
-        image: quay.io/benjamin_holmes/ceph-aio:v21
-        volumes:
-          - /etc/ceph:/etc/ceph
-          - /var/lib/ceph:/var/lib/ceph
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Add Ceph repository
-        run: |
-          apt-get update
-          apt-get install -y wget ca-certificates
-          wget -q -O- 'https://download.ceph.com/keys/release.asc' | tee /etc/apt/trusted.gpg.d/ceph.asc >/dev/null
-          echo "deb https://download.ceph.com/debian-umbrella/ $(. /etc/os-release && echo $VERSION_CODENAME) main" | tee /etc/apt/sources.list.d/ceph.list
-          apt-get update
-
-      - name: Setup dependencies
-        id: deps
-        uses: ./.github/actions/setup-dependencies
-        with:
-          in-container: true
-          target: ${{ matrix.image }}
-
-      - name: Configure Ceph RADOS test pool
-        run: |
-          apt-get install -y ceph-common
-          sed -i '/^run dir =/d' /etc/ceph/ceph.conf
-          sed -i '/^\[global\]/a keyring = /etc/ceph/ceph.client.admin.keyring' /etc/ceph/ceph.conf
-          chmod 644 /etc/ceph/ceph.client.admin.keyring
-
-          ceph osd pool create tiles 8
-
-      - name: Build, Test, Package & Install `mod_tile`
-        uses: ./.github/actions/build-and-test
-        with:
-          codecov-token: ${{ secrets.CODECOV_TOKEN }}
-          in-container: true
-          name-suffix: rados
-          run-coverage: true
-          target-id: ${{ steps.deps.outputs.target-id }}
 
   macOS:
     if: github.event_name == 'push' || contains(github.head_ref, 'CI')

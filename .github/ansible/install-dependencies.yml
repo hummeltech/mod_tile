@@ -9,6 +9,7 @@
     mapnik_latest: false
     platform: debian
     need_mapnik_source: "{{ (mapnik_latest | bool) or (mapnik_always_from_source | default(false) | bool) }}"
+    rados: false
     all_packages: >-
       {{
         (build_packages | default([]))
@@ -16,6 +17,7 @@
         + (cmake_packages | default([]) if build_system == 'CMake' else autotools_packages | default([]))
         + (llvm_compiler_packages | default([]) if compiler == 'LLVM' else gnu_compiler_packages | default([]))
         + (mapnik_source_packages | default([]) if need_mapnik_source else mapnik_distro_packages | default([]))
+        + (rados_packages | default([]) if (rados | bool) else [])
       }}
 
   pre_tasks:
