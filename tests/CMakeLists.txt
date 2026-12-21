@@ -328,7 +328,13 @@ foreach(STORAGE_BACKEND_INDEX RANGE ${STORAGE_BACKENDS_LENGTH})
       ${PS_EXECUTABLE} -p \${PID} || exit 1\;
       echo \${PID} > ${RENDERD1_PID}"
     "$<TARGET_FILE:renderd> --config ${RENDERD_CONF} --slave 2"
-    "${HTTPD_EXECUTABLE} -e debug -E ${HTTPD_LOG} -f ${HTTPD_CONF} -k start"
+    "ss -tan '( sport = :${HTTPD0_PORT} || sport = :${HTTPD1_PORT} || sport = :${HTTPD2_PORT} )' || true\;
+      ${HTTPD_EXECUTABLE} -e debug -E ${HTTPD_LOG} -f ${HTTPD_CONF} -k start || {
+        RC=\${?}\;
+        ss -tan '( sport = :${HTTPD0_PORT} || sport = :${HTTPD1_PORT} || sport = :${HTTPD2_PORT} )' || true\;
+        tail -n 30 ${HTTPD_LOG} 2>/dev/null || true\;
+        exit \${RC}\;
+      }"
   )
 
   # Conditionally append memcached start commands to SERVICES_START_CMDS based on STORAGE_BACKEND value
