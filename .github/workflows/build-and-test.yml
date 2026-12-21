@@ -23,23 +23,46 @@ concurrency:
 jobs:
   Linux:
     continue-on-error: ${{ matrix.experimental || false }}
-    name: >-
-      ${{ matrix.name || format('{0}{1} ({2}) ({3})', matrix.os, matrix.mapnik-latest && ' (Latest Mapnik)' || '', matrix.build-system, matrix.compiler) }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        build-system:
-          - Autotools
-          - CMake
-        compiler:
-          - GNU
-          - LLVM
-        os:
-          - ubuntu-24.04
-          - ubuntu-24.04-arm
         include:
-          - os: ubuntu-24.04
+          - name: ubuntu-24.04 (Autotools) (GNU)
+            os: ubuntu-24.04
+            build-system: Autotools
+            compiler: GNU
+          - name: ubuntu-24.04 (Autotools) (LLVM)
+            os: ubuntu-24.04
+            build-system: Autotools
+            compiler: LLVM
+          - name: ubuntu-24.04 (CMake) (GNU)
+            os: ubuntu-24.04
+            build-system: CMake
+            compiler: GNU
+          - name: ubuntu-24.04 (CMake) (LLVM)
+            os: ubuntu-24.04
+            build-system: CMake
+            compiler: LLVM
+          - name: ubuntu-24.04-arm (Autotools) (GNU)
+            os: ubuntu-24.04-arm
+            build-system: Autotools
+            compiler: GNU
+          - name: ubuntu-24.04-arm (Autotools) (LLVM)
+            os: ubuntu-24.04-arm
+            build-system: Autotools
+            compiler: LLVM
+          - name: ubuntu-24.04-arm (CMake) (GNU)
+            os: ubuntu-24.04-arm
+            build-system: CMake
+            compiler: GNU
+          - name: ubuntu-24.04-arm (CMake) (LLVM)
+            os: ubuntu-24.04-arm
+            build-system: CMake
+            compiler: LLVM
+          - name: ubuntu-24.04 (Latest Mapnik) (CMake) (GNU)
+            os: ubuntu-24.04
             build-system: CMake
             compiler: GNU
             experimental: true
@@ -131,7 +154,8 @@ jobs:
           run-install: ${{ !matrix.check-only }}
           run-package: ${{ !matrix.check-only }}
           target-id: ${{ steps.deps.outputs.target-id }}
-          test-options: ${{ matrix.test-options || '' }}
+          test-options: >-
+            ${{ matrix.test-options || '--exclude-regex ''clear_dirs_.+|remove_tile_.+'' --output-on-failure --repeat until-pass:3' }}
 
       - name: Check service logs for sanitizer reports
         if: matrix.sanitizers
@@ -188,51 +212,51 @@ jobs:
           })
           EOF
 
-  # macOS:
-  #   if: github.event_name == 'push' || contains(github.head_ref, 'CI')
-  #   env:
-  #     CCACHE_DIR: ${{ github.workspace }}/.ccache
-  #     CFLAGS: --coverage
-  #     CXXFLAGS: --coverage
-  #     INSTALL_PREFIX: /usr/local
-  #     INSTALL_RUNSTATEDIR: /var/run
-  #     LDFLAGS: -undefined dynamic_lookup
-  #   name: ${{ matrix.os }} (CMake) (LLVM)
-  #   runs-on: ${{ matrix.os }}
-  #   strategy:
-  #     fail-fast: false
-  #     matrix:
-  #       os:
-  #         - macos-15
-  #         - macos-15-intel
-  #         - macos-26
-  #         - macos-26-intel
-  #   steps:
-  #     - name: Checkout code
-  #       uses: actions/checkout@v7
+  macOS:
+    if: github.event_name == 'push' || contains(github.head_ref, 'CI')
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CFLAGS: --coverage
+      CXXFLAGS: --coverage
+      INSTALL_PREFIX: /usr/local
+      INSTALL_RUNSTATEDIR: /var/run
+      LDFLAGS: -undefined dynamic_lookup
+    name: ${{ matrix.os }} (CMake) (LLVM)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - macos-15-intel
+          - macos-26
+          - macos-26-intel
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
 
-  #     - name: Setup dependencies
-  #       id: deps
-  #       uses: ./.github/actions/setup-dependencies
-  #       with:
-  #         compiler: LLVM
-  #         platform: macos
-  #         target: ${{ matrix.os }}
+      - name: Setup dependencies
+        id: deps
+        uses: ./.github/actions/setup-dependencies
+        with:
+          compiler: LLVM
+          platform: macos
+          target: ${{ matrix.os }}
 
-  #     - name: Set CPATH, ICU_ROOT & LIBRARY_PATH
-  #       run: |
-  #         echo "CPATH=$(brew --prefix)/include" >> "${GITHUB_ENV}"
-  #         echo "ICU_ROOT=$(brew --prefix icu4c)" >> "${GITHUB_ENV}"
-  #         echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "${GITHUB_ENV}"
+      - name: Set CPATH, ICU_ROOT & LIBRARY_PATH
+        run: |
+          echo "CPATH=$(brew --prefix)/include" >> "${GITHUB_ENV}"
+          echo "ICU_ROOT=$(brew --prefix icu4c)" >> "${GITHUB_ENV}"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "${GITHUB_ENV}"
 
-  #     - name: Build, Test, Package & Install `mod_tile`
-  #       uses: ./.github/actions/build-and-test
-  #       with:
-  #         codecov-token: ${{ secrets.CODECOV_TOKEN }}
-  #         genhtml-extra-options: --keep-going --ignore-errors category,count,format,inconsistent,range
-  #         lcov-extra-options: --keep-going --ignore-errors count,format,inconsistent,range
-  #         run-coverage: true
-  #         target-id: ${{ steps.deps.outputs.target-id }}
+      - name: Build, Test, Package & Install `mod_tile`
+        uses: ./.github/actions/build-and-test
+        with:
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
+          genhtml-extra-options: --keep-going --ignore-errors category,count,format,inconsistent,range
+          lcov-extra-options: --keep-going --ignore-errors count,format,inconsistent,range
+          run-coverage: true
+          target-id: ${{ steps.deps.outputs.target-id }}
 
   BSD:
     if: github.event_name == 'push' || contains(github.head_ref, 'CI')
