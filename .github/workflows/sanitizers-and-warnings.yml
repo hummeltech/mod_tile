@@ -99,10 +99,9 @@ jobs:
           platform: debian
           target: sanitizer-${{ matrix.sanitizers }}
 
-      # Unlike in containers, installing the packages on the host starts their system services,
-      # whose default ports (e.g. memcached on 11211) collide with the test services
-      - name: Stop system `apache2` & `memcached` services
-        run: sudo systemctl stop apache2 memcached || true
+      # Unlike in containers, installing the packages on the host starts their system services
+      - name: Stop system `apache2` service
+        run: sudo systemctl stop apache2 || true
 
       - name: Build & Test `mod_tile`
         uses: ./.github/actions/build-and-test

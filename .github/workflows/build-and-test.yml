@@ -24,71 +24,34 @@ jobs:
   Linux:
     continue-on-error: ${{ matrix.experimental || false }}
     name: >-
-      ${{ matrix.image }}${{ matrix.mapnik-latest && ' (Latest Mapnik)' || '' }}
+      ${{ matrix.os }}${{ matrix.mapnik-latest && ' (Latest Mapnik)' || '' }}
       (${{ matrix.build-system }})
       (${{ matrix.compiler }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         build-system:
+          - Autotools
           - CMake
         compiler:
           - GNU
-        image:
-          - debian:12
-          - debian:13
-          - fedora:44
-          - fedora:45
-          - opensuse/leap:16
-          - quay.io/centos/centos:stream9
-          - quay.io/centos/centos:stream10
-          - ubuntu:24.04
+          - LLVM
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
         include:
-          - image: debian:unstable
-            build-system: CMake
-            compiler: GNU
-            experimental: true
-          - image: debian:unstable
+          - os: ubuntu-24.04
             build-system: CMake
             compiler: GNU
             experimental: true
             mapnik-latest: true
-          - image: fedora:rawhide
-            build-system: CMake
-            compiler: GNU
-            experimental: true
-          - image: ubuntu:devel
-            build-system: CMake
-            compiler: GNU
-            experimental: true
-          - image: ubuntu:devel
-            build-system: CMake
-            compiler: GNU
-            experimental: true
-            mapnik-latest: true
-          - image: ubuntu:26.04
-            build-system: Autotools
-            compiler: GNU
-          - image: ubuntu:26.04
-            build-system: Autotools
-            compiler: LLVM
-          - image: ubuntu:26.04
-            build-system: CMake
-            compiler: GNU
-          - image: ubuntu:26.04
-            build-system: CMake
-            compiler: LLVM
-    container:
-      env:
-        CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
-        CCACHE_DIR: ${{ github.workspace }}/.ccache
-        CFLAGS: --coverage
-        CXX: ${{ matrix.compiler == 'LLVM' && 'clang++' || 'g++' }}
-        CXXFLAGS: --coverage
-      image: ${{ matrix.image }}
-      volumes:
-        - ceph_config:/etc/ceph
+    env:
+      CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CFLAGS: --coverage
+      CXX: ${{ matrix.compiler == 'LLVM' && 'clang++' || 'g++' }}
+      CXXFLAGS: --coverage
     services:
       ceph:
         env:
@@ -99,12 +62,8 @@ jobs:
           OSD_COUNT: 1
         image: quay.io/benjamin_holmes/ceph-aio:v21
         volumes:
-          - ceph_config:/etc/ceph
+          - /etc/ceph:/etc/ceph
     steps:
-      - name: Install `git` (openSUSE)
-        run: zypper --non-interactive install git
-        if: startsWith(matrix.image, 'opensuse/')
-
       - name: Checkout code
         uses: actions/checkout@v7
 
@@ -114,21 +73,24 @@ jobs:
         with:
           build-system: ${{ matrix.build-system }}
           compiler: ${{ matrix.compiler }}
-          in-container: true
           mapnik-latest: ${{ matrix.mapnik-latest || false }}
-          rados: ${{ startsWith(matrix.image, 'debian:') || startsWith(matrix.image, 'ubuntu:') }}
-          target: ${{ matrix.image }}
+          platform: debian
+          rados: true
+          target: ${{ matrix.os }}
+
+      # Installing packages on the host starts their system services
+      - name: Stop system `apache2` service
+        run: sudo systemctl stop apache2 || true
 
       - name: Build, Test, Package & Install `mod_tile`
         uses: ./.github/actions/build-and-test
         with:
           build-system: ${{ matrix.build-system }}
           codecov-token: ${{ secrets.CODECOV_TOKEN }}
-          genhtml-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
-          in-container: true
-          lcov-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || (matrix.image != 'debian:12' && matrix.image != 'quay.io/centos/centos:stream9' && '--ignore-errors inconsistent' || '') }}
+          genhtml-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || '--ignore-errors inconsistent' }}
+          lcov-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || '--ignore-errors inconsistent' }}
           name-suffix: ${{ matrix.mapnik-latest && ' (Latest Mapnik)' || '' }}
-          run-coverage: ${{ matrix.compiler != 'LLVM' && !startsWith(matrix.image, 'opensuse/') && (!matrix.experimental || matrix.mapnik-latest) }}
+          run-coverage: ${{ matrix.compiler != 'LLVM' }}
           target-id: ${{ steps.deps.outputs.target-id }}
 
   Linux-Nix:

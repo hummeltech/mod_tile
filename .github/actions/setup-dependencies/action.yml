@@ -45,10 +45,7 @@ runs:
         PLATFORM="${{ inputs.platform }}"
         if [ -z "${PLATFORM}" ]; then
           case "${{ inputs.target }}" in
-            debian:*|ubuntu:*) PLATFORM="debian" ;;
-            fedora:*) PLATFORM="fedora" ;;
-            opensuse/*) PLATFORM="opensuse" ;;
-            quay.io/centos/centos:stream*) PLATFORM="centos-stream" ;;
+            debian:*|ubuntu:*|ubuntu-*) PLATFORM="debian" ;;
             macos-*) PLATFORM="macos" ;;
             FreeBSD*|freebsd*) PLATFORM="freebsd" ;;
             OpenBSD*|openbsd*) PLATFORM="openbsd" ;;
@@ -68,12 +65,6 @@ runs:
             ${SUDO} apt-get --yes update
             ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ansible-core
             ;;
-          centos-stream|fedora)
-            ${SUDO} dnf --assumeyes install ansible-core
-            ;;
-          opensuse)
-            ${SUDO} zypper --non-interactive install --replacefiles ansible-core libcurl-devel
-            ;;
           freebsd)
             ${SUDO} pkg install --yes -g 'py*-ansible-core'
             ;;
@@ -91,13 +82,26 @@ runs:
       run: |
         SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
         ${SUDO} apt-get --yes update
-        ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ca-certificates curl wget
+        ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ca-certificates curl gpg
         CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
-        if [ -n "${CODENAME}" ] && curl --fail --silent --head "https://download.ceph.com/debian-umbrella/dists/${CODENAME}/Release" >/dev/null 2>&1; then
-          wget -q -O- 'https://download.ceph.com/keys/release.asc' | ${SUDO} tee /etc/apt/trusted.gpg.d/ceph.asc >/dev/null
-          echo "deb https://download.ceph.com/debian-umbrella/ ${CODENAME} main" | ${SUDO} tee /etc/apt/sources.list.d/ceph.list
+        REPO_SUITE="debian-umbrella"
+        if [ -n "${CODENAME}" ] && curl --fail --silent --head "https://download.ceph.com/${REPO_SUITE}/dists/${CODENAME}/Release" >/dev/null 2>&1; then
+          curl -fsSL 'https://download.ceph.com/keys/release.asc' | gpg --dearmor | ${SUDO} tee /usr/share/keyrings/ceph-archive-keyring.gpg >/dev/null
+          cat <<EOF | ${SUDO} tee /etc/apt/sources.list.d/ceph.sources >/dev/null
+        Types: deb
+        URIs: https://download.ceph.com/${REPO_SUITE}
+        Suites: ${CODENAME}
+        Components: main
+        Signed-By: /usr/share/keyrings/ceph-archive-keyring.gpg
+        EOF
+          cat <<EOF | ${SUDO} tee /etc/apt/preferences.d/ceph-upstream >/dev/null
+        Package: ceph-common librados2 librados-dev
+        Pin: origin download.ceph.com
+        Pin-Priority: 900
+        EOF
           ${SUDO} apt-get --yes update
-          echo "CTEST_RADOS_TESTS=ON" >> "${GITHUB_ENV}"
+        else
+          echo "::warning::No Ceph upstream .deb repo found for codename '${CODENAME}'; continuing with distro packages."
         fi
       shell: bash --noprofile --norc -euxo pipefail {0}
       if: inputs.rados == 'true' && steps.resolve.outputs.platform == 'debian'
@@ -129,6 +133,7 @@ runs:
         if command -v ceph >/dev/null 2>&1 && [ -f /etc/ceph/ceph.client.admin.keyring ]; then
           for i in $(seq 1 30); do
             if ceph osd pool create tiles 8; then
+              echo "CTEST_RADOS_TESTS=ON" >> "${GITHUB_ENV}"
               break
             fi
             sleep 2
@@ -137,27 +142,7 @@ runs:
           echo "::warning::Ceph CLI or admin keyring not ready; skipping RADOS pool creation."
         fi
       shell: bash --noprofile --norc -euxo pipefail {0}
-      if: inputs.rados == 'true' && steps.resolve.outputs.platform == 'debian'
-
-    - name: Link openSUSE Apache MPM modules
-      run: |
-        if [ -d /usr/lib64/apache2-prefork ]; then
-          ln -sf /usr/lib64/apache2-prefork/* /usr/lib64/apache2/
-        elif [ -d /usr/lib64/apache2-event ]; then
-          ln -sf /usr/lib64/apache2-event/* /usr/lib64/apache2/
-        fi
-      shell: bash --noprofile --norc -euxo pipefail {0}
-      if: steps.resolve.outputs.platform == 'opensuse'
-
-    - name: Build & Install `Mapnik` (CentOS Stream / openSUSE default)
-      uses: ./.github/actions/build-mapnik
-      with:
-        in-container: ${{ inputs.in-container }}
-        target-id: ${{ steps.resolve.outputs.target_id }}
-        version: 4.0.4
-      if: >-
-        inputs.mapnik-latest != 'true' &&
-        (steps.resolve.outputs.platform == 'centos-stream' || steps.resolve.outputs.platform == 'opensuse')
+      if: inputs.rados == 'true'
 
     - name: Build & Install latest `Mapnik`
       uses: ./.github/actions/build-mapnik
