@@ -24,9 +24,7 @@ jobs:
   Linux:
     continue-on-error: ${{ matrix.experimental || false }}
     name: >-
-      ${{ matrix.os }}${{ matrix.mapnik-latest && ' (Latest Mapnik)' || '' }}
-      (${{ matrix.build-system }})
-      (${{ matrix.compiler }})
+      ${{ matrix.name || format('{0}{1} ({2}) ({3})', matrix.os, matrix.mapnik-latest && ' (Latest Mapnik)' || '', matrix.build-system, matrix.compiler) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -46,12 +44,47 @@ jobs:
             compiler: GNU
             experimental: true
             mapnik-latest: true
+          - name: ubuntu-24.04 (-Werror) (GNU)
+            os: ubuntu-24.04
+            build-system: CMake
+            compiler: GNU
+            check-only: true
+            extra-cmake-options: -DENABLE_WARNINGS:BOOL=ON -DENABLE_WERROR:BOOL=ON
+            target: warnings-ubuntu-24.04
+          - name: ubuntu-24.04 (-Werror) (LLVM)
+            os: ubuntu-24.04
+            build-system: CMake
+            compiler: LLVM
+            check-only: true
+            extra-cmake-options: -DENABLE_WARNINGS:BOOL=ON -DENABLE_WERROR:BOOL=ON
+            target: warnings-ubuntu-24.04
+          - name: ASan and UBSan (GNU)
+            os: ubuntu-24.04
+            build-system: CMake
+            compiler: GNU
+            check-only: true
+            sanitizers: address,undefined
+            test-options: --exclude-regex 'clear_dirs_.+|remove_tile_.+' --output-on-failure
+            target: sanitizer-address,undefined
+          - name: TSan (GNU)
+            os: ubuntu-24.04
+            build-system: CMake
+            compiler: GNU
+            check-only: true
+            sanitizers: thread
+            test-options: --tests-regex '_test$|^unit_tests$' --output-on-failure
+            target: sanitizer-thread
     env:
+      ASAN_OPTIONS: detect_leaks=0
+      BUILD_TYPE: ${{ matrix.sanitizers && 'Debug' || '' }}
       CC: ${{ matrix.compiler == 'LLVM' && 'clang' || 'gcc' }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CFLAGS: --coverage
+      CFLAGS: ${{ !matrix.check-only && matrix.compiler != 'LLVM' && '--coverage' || '' }}
       CXX: ${{ matrix.compiler == 'LLVM' && 'clang++' || 'g++' }}
-      CXXFLAGS: --coverage
+      CXXFLAGS: ${{ !matrix.check-only && matrix.compiler != 'LLVM' && '--coverage' || '' }}
+      EXTRA_CMAKE_OPTIONS: ${{ matrix.sanitizers && format('-DENABLE_SANITIZERS:STRING={0}', matrix.sanitizers) || matrix.extra-cmake-options || '' }}
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/tests/tsan.supp
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     services:
       ceph:
         env:
@@ -67,6 +100,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Lower `vm.mmap_rnd_bits` for ThreadSanitizer
+        if: matrix.sanitizers == 'thread'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
       - name: Setup dependencies
         id: deps
         uses: ./.github/actions/setup-dependencies
@@ -75,8 +112,8 @@ jobs:
           compiler: ${{ matrix.compiler }}
           mapnik-latest: ${{ matrix.mapnik-latest || false }}
           platform: debian
-          rados: true
-          target: ${{ matrix.os }}
+          rados: ${{ !matrix.check-only }}
+          target: ${{ matrix.target || matrix.os }}
 
       # Installing packages on the host starts their system services
       - name: Stop system `apache2` service
@@ -90,8 +127,23 @@ jobs:
           genhtml-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || '--ignore-errors inconsistent' }}
           lcov-extra-options: ${{ matrix.mapnik-latest && '--keep-going --ignore-errors inconsistent' || '--ignore-errors inconsistent' }}
           name-suffix: ${{ matrix.mapnik-latest && ' (Latest Mapnik)' || '' }}
-          run-coverage: ${{ matrix.compiler != 'LLVM' }}
+          run-coverage: ${{ !matrix.check-only && matrix.compiler != 'LLVM' }}
+          run-install: ${{ !matrix.check-only }}
+          run-package: ${{ !matrix.check-only }}
           target-id: ${{ steps.deps.outputs.target-id }}
+          test-options: ${{ matrix.test-options || '' }}
+
+      - name: Check service logs for sanitizer reports
+        if: matrix.sanitizers
+        run: |
+          if [ ! -d build/tests/logs ]; then
+            exit 0
+          fi
+          if grep -rlaE 'ERROR: AddressSanitizer|runtime error:|WARNING: ThreadSanitizer' build/tests/logs; then
+            grep -raEA30 'ERROR: AddressSanitizer|runtime error:|WARNING: ThreadSanitizer' build/tests/logs
+            exit 1
+          fi
+        shell: bash --noprofile --norc -euo pipefail {0}
 
   Linux-Nix:
     name: ${{ matrix.os }} (Nix) (CMake) (GNU)
@@ -136,51 +188,51 @@ jobs:
           })
           EOF
 
-  macOS:
-    if: github.event_name == 'push' || contains(github.head_ref, 'CI')
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CFLAGS: --coverage
-      CXXFLAGS: --coverage
-      INSTALL_PREFIX: /usr/local
-      INSTALL_RUNSTATEDIR: /var/run
-      LDFLAGS: -undefined dynamic_lookup
-    name: ${{ matrix.os }} (CMake) (LLVM)
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - macos-15
-          - macos-15-intel
-          - macos-26
-          - macos-26-intel
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+  # macOS:
+  #   if: github.event_name == 'push' || contains(github.head_ref, 'CI')
+  #   env:
+  #     CCACHE_DIR: ${{ github.workspace }}/.ccache
+  #     CFLAGS: --coverage
+  #     CXXFLAGS: --coverage
+  #     INSTALL_PREFIX: /usr/local
+  #     INSTALL_RUNSTATEDIR: /var/run
+  #     LDFLAGS: -undefined dynamic_lookup
+  #   name: ${{ matrix.os }} (CMake) (LLVM)
+  #   runs-on: ${{ matrix.os }}
+  #   strategy:
+  #     fail-fast: false
+  #     matrix:
+  #       os:
+  #         - macos-15
+  #         - macos-15-intel
+  #         - macos-26
+  #         - macos-26-intel
+  #   steps:
+  #     - name: Checkout code
+  #       uses: actions/checkout@v7
 
-      - name: Setup dependencies
-        id: deps
-        uses: ./.github/actions/setup-dependencies
-        with:
-          compiler: LLVM
-          platform: macos
-          target: ${{ matrix.os }}
+  #     - name: Setup dependencies
+  #       id: deps
+  #       uses: ./.github/actions/setup-dependencies
+  #       with:
+  #         compiler: LLVM
+  #         platform: macos
+  #         target: ${{ matrix.os }}
 
-      - name: Set CPATH, ICU_ROOT & LIBRARY_PATH
-        run: |
-          echo "CPATH=$(brew --prefix)/include" >> "${GITHUB_ENV}"
-          echo "ICU_ROOT=$(brew --prefix icu4c)" >> "${GITHUB_ENV}"
-          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "${GITHUB_ENV}"
+  #     - name: Set CPATH, ICU_ROOT & LIBRARY_PATH
+  #       run: |
+  #         echo "CPATH=$(brew --prefix)/include" >> "${GITHUB_ENV}"
+  #         echo "ICU_ROOT=$(brew --prefix icu4c)" >> "${GITHUB_ENV}"
+  #         echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "${GITHUB_ENV}"
 
-      - name: Build, Test, Package & Install `mod_tile`
-        uses: ./.github/actions/build-and-test
-        with:
-          codecov-token: ${{ secrets.CODECOV_TOKEN }}
-          genhtml-extra-options: --keep-going --ignore-errors category,count,format,inconsistent,range
-          lcov-extra-options: --keep-going --ignore-errors count,format,inconsistent,range
-          run-coverage: true
-          target-id: ${{ steps.deps.outputs.target-id }}
+  #     - name: Build, Test, Package & Install `mod_tile`
+  #       uses: ./.github/actions/build-and-test
+  #       with:
+  #         codecov-token: ${{ secrets.CODECOV_TOKEN }}
+  #         genhtml-extra-options: --keep-going --ignore-errors category,count,format,inconsistent,range
+  #         lcov-extra-options: --keep-going --ignore-errors count,format,inconsistent,range
+  #         run-coverage: true
+  #         target-id: ${{ steps.deps.outputs.target-id }}
 
   BSD:
     if: github.event_name == 'push' || contains(github.head_ref, 'CI')

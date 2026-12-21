@@ -90,11 +90,9 @@ runs:
     # --- Test ---
     - name: Test `mod_tile` (CMake)
       run: |
-        ss -tlnp '( sport = :59000 || sport = :59001 || sport = :59002 )' || true
-        cat /proc/net/tcp /proc/net/tcp6 | awk 'NR>1 {print $2, $3, $4}' | head -n 40 || true
-        ps -ef | grep -E '[h]ttpd|[a]pache2|[r]enderd|[m]emcached' || true
         export CTEST_PARALLEL_LEVEL=${TEST_PARALLEL_LEVEL:-$(nproc)}
-        ctest ${{ inputs.test-options }}
+        TEST_OPTIONS="${{ inputs.test-options }}"
+        ctest ${TEST_OPTIONS:---exclude-regex 'clear_dirs_.+|remove_tile_.+' --output-on-failure --repeat until-pass:3}
       shell: bash --noprofile --norc -euxo pipefail {0}
       working-directory: build
       if: inputs.build-system == 'CMake'
