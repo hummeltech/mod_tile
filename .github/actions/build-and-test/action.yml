@@ -159,7 +159,7 @@ runs:
         else
           CPACK_OPTIONS="-D CPACK_SET_DESTDIR=1 -G TGZ"
         fi
-        ${{ inputs.in-container != 'true' && 'sudo' || '' }} cpack ${CPACK_OPTIONS} -D CPACK_PACKAGE_FILE_NAME="${PKG_NAME}" || true
+        ${SUDO} cpack ${CPACK_OPTIONS} -D CPACK_PACKAGE_FILE_NAME="${PKG_NAME}" || true
       shell: bash --noprofile --norc -euxo pipefail {0}
       working-directory: build
       if: inputs.run-package == 'true' && inputs.build-system == 'CMake'
@@ -176,13 +176,12 @@ runs:
 
     # --- Install ---
     - name: Install `mod_tile` (CMake)
-      run: ${{ inputs.in-container != 'true' && 'sudo' || '' }} cmake --install build
+      run: ${SUDO} cmake --install build
       shell: bash --noprofile --norc -euxo pipefail {0}
       if: inputs.run-install == 'true' && inputs.build-system == 'CMake'
 
     - name: Install `mod_tile` (Autotools)
       run: |
-        SUDO="${{ inputs.in-container != 'true' && 'sudo -E' || '' }}"
         ${SUDO} make install
         ${SUDO} make install-mod_tile
       shell: bash --noprofile --norc -euxo pipefail {0}

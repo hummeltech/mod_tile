@@ -44,5 +44,5 @@ runs:
       if: steps.cache-mapnik.outputs.cache-hit != 'true'
 
     - name: Install `Mapnik`
-      run: ${{ inputs.in-container != 'true' && 'sudo' || '' }} cmake --install mapnik-build
+      run: ${SUDO} cmake --install mapnik-build
       shell: bash --noprofile --norc -euxo pipefail {0}

@@ -55,11 +55,11 @@ runs:
         SAFE_ID="$(echo "${{ inputs.target }}-${{ inputs.build-system }}-${{ inputs.compiler }}" | sed 's/[^0-9a-zA-Z-]/_/g')"
         echo "platform=${PLATFORM}" >> "${GITHUB_OUTPUT}"
         echo "target_id=${SAFE_ID}" >> "${GITHUB_OUTPUT}"
+        echo "SUDO=${{ inputs.in-container != 'true' && 'sudo -E' || '' }}" >> "${GITHUB_ENV}"
       shell: bash --noprofile --norc -euxo pipefail {0}
 
     - name: Bootstrap `ansible-core` & `community.general`
       run: |
-        SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
         case "${{ steps.resolve.outputs.platform }}" in
           debian)
             ${SUDO} apt-get --yes update
@@ -80,7 +80,6 @@ runs:
 
     - name: Add Ceph repository
       run: |
-        SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
         ${SUDO} apt-get --yes update
         ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get --yes install --no-install-recommends ca-certificates curl gpg
         CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
@@ -122,7 +121,6 @@ runs:
 
     - name: Configure Ceph RADOS test pool
       run: |
-        SUDO="${{ inputs.in-container != 'true' && 'sudo' || '' }}"
         if [ -f /etc/ceph/ceph.conf ]; then
           ${SUDO} sed -i '/^run dir =/d' /etc/ceph/ceph.conf
           if [ -f /etc/ceph/ceph.client.admin.keyring ]; then
